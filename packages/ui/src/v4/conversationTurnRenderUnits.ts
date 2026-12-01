@@ -19,8 +19,6 @@ import type {
   TurnHeaderRow,
   UserInputRow,
 } from "@zcode/shared/zcode-protocol-v4";
-// 分区类型上游落在 shared 协议包；本仓库该文件由协议组维护，先用 ui 内等价定义。
-import type { ConversationRowsPartition } from "@/v4/conversationRowsPartition.js";
 import type { AssistantWorkRow, ConversationTurnFlowItem } from "@/v4/conversationTurnFlowItems.js";
 import {
   isWorkflowLaunchUserInputRow,

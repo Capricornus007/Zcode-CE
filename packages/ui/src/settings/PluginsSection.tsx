@@ -604,136 +604,27 @@ function PluginList({
   ]);
 
   const renderPluginRows = (items: ZCodePluginInfo[]) => (
-    <div className="overflow-hidden rounded-xl bg-surface">
-      {items.map((plugin, index) => (
-        <Fragment key={plugin.id}>
-          {index > 0 ? <div className="h-px bg-border/50" aria-hidden="true" /> : null}
-          <div
-            className="group/plugin-row flex min-w-0 items-center gap-3 px-4 py-3 transition-colors hover:bg-hover"
-            data-testid="plugin-settings-plugin-row"
-            data-plugin-id={plugin.id}
-          >
-            <button
-              type="button"
-              className="flex min-w-0 flex-1 items-center gap-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-input-border-focused"
-              onClick={() => actions.onOpenDetail(plugin.id)}
-            >
-              <PluginStoreAvatar
-                item={storeItemById.get(plugin.id) ?? { name: plugin.name }}
-                className="size-9 bg-background"
-              />
-              <div className="min-w-0 flex-1">
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <span className="min-w-0 truncate text-ui-base font-medium text-foreground">
-                    {resolveManagedPluginDisplay(plugin, storeItemById.get(plugin.id), locale).name}
-                  </span>
-                  <PluginStoreUpdateBadge item={storeItemById.get(plugin.id)} />
-                </div>
-                {resolveManagedPluginDisplay(plugin, storeItemById.get(plugin.id), locale)
-                  .description ? (
-                  <div className="mt-0.5 line-clamp-1 text-ui-sm text-foreground-subtle">
-                    {
-                      resolveManagedPluginDisplay(plugin, storeItemById.get(plugin.id), locale)
-                        .description
-                    }
-                  </div>
-                ) : null}
-              </div>
-            </button>
-            <PluginStoreUpdateButton item={storeItemById.get(plugin.id)} actions={actions} />
-            {plugin.packageStatus === "missing" ? null : (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={intl.formatMessage({ id: "common.more" })}
-                    className="text-foreground-subtle opacity-0 group-hover/plugin-row:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
-                  >
-                    <MoreHorizontal className="size-4" aria-hidden="true" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  {canUpdatePluginItem(storeItemById.get(plugin.id)) ? (
-                    <DropdownMenuItem
-                      disabled={operationId !== null}
-                      onSelect={() => void handleUpdatePlugin(plugin.id)}
-                    >
-                      <RefreshCw className="size-4" aria-hidden="true" />
-                      {intl.formatMessage({
-                        id: "settings.plugins.detail.update",
-                      })}
-                    </DropdownMenuItem>
-                  ) : null}
-                  {configScope === "workspace" && plugin.enabledSource === "workspace" ? (
-                    <DropdownMenuItem
-                      disabled={operationId !== null || togglingPluginId === plugin.id}
-                      onSelect={() => void handleResetPluginConfig(plugin.id)}
-                    >
-                      <RotateCcw className="size-4" aria-hidden="true" />
-                      {intl.formatMessage({
-                        id: "settings.plugins.scope.restoreUserDefault",
-                      })}
-                    </DropdownMenuItem>
-                  ) : null}
-                  <DropdownMenuItem
-                    variant="destructive"
-                    disabled={operationId !== null}
-                    onSelect={() => uninstall.requestUninstall(plugin.id)}
-                  >
-                    <Trash2 className="size-4" aria-hidden="true" />
-                    {intl.formatMessage({
-                      id: "settings.plugins.detail.uninstall",
-                    })}
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
-            <div className="flex shrink-0 items-center gap-2">
-              {togglingPluginId === plugin.id ? (
-                <Loader2
-                  className="size-4 animate-spin text-foreground-subtle"
-                  data-testid="plugin-settings-enabled-pending"
-                  aria-label={intl.formatMessage(
-                    { id: "settings.plugins.toggle.pending" },
-                    {
-                      plugin: resolveManagedPluginDisplay(
-                        plugin,
-                        storeItemById.get(plugin.id),
-                        locale,
-                      ).name,
-                    },
-                  )}
-                />
-              ) : null}
-              <Switch
-                data-testid="plugin-settings-enabled-switch"
-                data-plugin-id={plugin.id}
-                checked={plugin.enabled}
-                disabled={togglingPluginId === plugin.id}
-                aria-busy={togglingPluginId === plugin.id}
-                aria-label={intl.formatMessage(
-                  {
-                    id: plugin.enabled
-                      ? "settings.plugins.toggle.disable"
-                      : "settings.plugins.toggle.enable",
-                  },
-                  {
-                    plugin: resolveManagedPluginDisplay(
-                      plugin,
-                      storeItemById.get(plugin.id),
-                      locale,
-                    ).name,
-                  },
-                )}
-                onCheckedChange={(enabled) => {
-                  actions.onSetEnabled?.(plugin.id, enabled);
-                }}
-              />
-            </div>
-          </div>
-        </Fragment>
+    <div className="grid grid-cols-1 gap-y-1">
+      {items.map((plugin) => (
+        <div key={plugin.id} data-testid="plugin-settings-plugin-row" data-plugin-id={plugin.id}>
+          {/* 共用市场卡片，避免管理列表额外标签行和图标尺寸导致两处行高不一致。 */}
+          <PluginStoreCard
+            management
+            item={
+              storeItemById.get(plugin.id) ?? {
+                id: plugin.id,
+                name: plugin.name,
+                marketplace: "",
+                installed: true,
+                restorable: false,
+                orphaned: false,
+                info: plugin,
+              }
+            }
+            actions={actions}
+            locale={locale}
+          />
+        </div>
       ))}
     </div>
   );

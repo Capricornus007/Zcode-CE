@@ -47,9 +47,6 @@ import type { AssistantFeedbackHandler } from "@/v4/ConversationRowView.js";
 import { ConversationTurnNavigator } from "@/v4/ConversationTurnNavigator.js";
 import { syncConversationShareSelectionPanelLayout } from "@/v4/conversationShareSelectionPanelLayout.js";
 import type { ConversationRowRenderContext } from "@/v4/conversationRowContext.js";
-import { splitConversationTimelineLiveTail } from "@/v4/conversationTimelineLiveTail.js";
-import { useBotTopicPreparations } from "@/v4/BotTopicPreparation.js";
-import { withTopicPreparationMessages } from "@/v4/topicPreparationRenderUnits.js";
 import {
   isSameConversationLatestTurnSummary,
   resolveConversationLatestTurnSummary,
@@ -69,7 +66,6 @@ import {
   createConversationTurnRenderUnitsSelector,
   type ConversationTurnRenderUnit,
 } from "@/v4/conversationTurnRenderUnits.js";
-import { getConversationRowsPartition } from "@/v4/conversationProjectionStore.js";
 import {
   CONVERSATION_TURN_NAVIGATOR_MIN_WIDTH_PX,
   createConversationTurnNavigatorQueryRowIdsSelector,
@@ -453,24 +449,54 @@ function ConversationTimelineImpl({
     return () => observer.disconnect();
   }, [hasHeaderSlot]);
   const [liveNowMs, setLiveNowMs] = useState(() => Date.now());
-  // 群话题准备态：未接受的群材料投影进最后一条轮次，不伪造 CLI row（不产生任务/轮次/可编辑假消息）。
-  const topicPreparations = useBotTopicPreparations();
   // 「冻结历史 + 尾轮」分区（spec：docs/ui/chat-virtual-scroll.md「每帧派生成本」）：
-  // 流式帧只改最后一轮，历史段按 history 数组引用复用，每帧只对尾轮重新分组与 materialize。
-  // 这里再拼回扁平数组，下游既有的虚拟化与派生逻辑保持不变。
+  // 下面的派生都按 history 引用缓存历史段，流式帧只计算尾轮。
   const rowsPartition = getConversationRowsPartition(rows);
+  // 插件卡片展示模型——同资源替代 + 最近三回合自动展开 + 手动固定；推导结果发布给卡片自己读。
+  const selectPluginUiDerivation = useMemo(() => createLogicalUiInstancesSelector(), []);
+  const pluginUiDerivation = useMemo(
+    () => selectPluginUiDerivation(rows, rowsPartition),
+    [rows, rowsPartition, selectPluginUiDerivation],
+  );
+  useEffect(() => {
+    setPluginUiInstanceDerivation(sessionKey, pluginUiDerivation);
+  }, [pluginUiDerivation, sessionKey]);
+  const pluginUiPins = useSyncExternalStore(
+    subscribePluginUiDisclosure,
+    () => getPluginUiDisclosureSnapshot(sessionKey),
+    () => getPluginUiDisclosureSnapshot(sessionKey),
+  );
+  const pluginUiPinResolver = useMemo<PluginUiRowPinResolver>(
+    () => (toolCallId) => ({
+      disposition: pluginUiDerivation.byToolCallId[toolCallId],
+      manualPinned: pluginUiPins.get(toolCallId),
+    }),
+    [pluginUiDerivation, pluginUiPins],
+  );
   const selectRenderUnits = useMemo(() => createConversationTurnRenderUnitsSelector(), []);
-  const renderUnits = useMemo(() => {
-    const partition = selectRenderUnits(rowsPartition, {
-      nowMs: liveNowMs,
-      sessionPhase,
-    });
-    return withTopicPreparationMessages(
-      [...partition.history, ...partition.tail],
+  const topicPreparations = useBotTopicPreparations();
+  const renderUnits = useMemo(
+    () =>
+      withTopicPreparationUnits(
+        selectRenderUnits(rowsPartition, {
+          nowMs: liveNowMs,
+          sessionPhase,
+          pluginUiPinResolver,
+        }),
+        rows,
+        topicPreparations,
+      ),
+    [
+      liveNowMs,
+      pluginUiPinResolver,
       rows,
+      rowsPartition,
+      sessionPhase,
       topicPreparations,
-    );
-  }, [liveNowMs, rows, rowsPartition, selectRenderUnits, sessionPhase, topicPreparations]);
+      selectRenderUnits,
+    ],
+  );
+  const renderUnitCount = renderUnits.history.length + renderUnits.tail.length;
   const { virtualizedUnits, liveUnit, liveUnitIndex } = useMemo(
     () => splitConversationTimelineLiveTail(renderUnits),
     [renderUnits],

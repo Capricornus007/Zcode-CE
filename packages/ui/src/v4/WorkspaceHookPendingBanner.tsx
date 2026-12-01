@@ -2,9 +2,7 @@ import { memo, useCallback, useState, useSyncExternalStore } from "react";
 import type { WorkspaceMcpAdmissionSnapshotState } from "@zcode/shared/zcode-protocol-v4";
 import { getWorkspaceKey } from "@/lib/workspaceKey.js";
 import {
-  TID_V4_WORKSPACE_MCP_PENDING_TRIGGER,
-  TID_V4_WORKSPACE_MCP_PENDING_POPOVER,
-  TID_V4_WORKSPACE_MCP_PENDING_UNREAD,
+  TID_V4_WORKSPACE_MCP_PENDING_BANNER,
   TID_V4_WORKSPACE_MCP_PENDING_REVIEW,
   TID_V4_WORKSPACE_MCP_PENDING_DISMISS,
   TID_V4_WORKSPACE_HOOK_PENDING_POPOVER,
@@ -12,14 +10,14 @@ import {
   TID_V4_WORKSPACE_HOOK_PENDING_UNREAD,
   TID_V4_WORKSPACE_HOOK_PENDING_DISMISS,
   TID_V4_WORKSPACE_HOOK_PENDING_REVIEW,
-  TID_V4_WORKSPACE_MCP_PENDING_BANNER,
-  TID_V4_WORKSPACE_MCP_PENDING_DISMISS,
-  TID_V4_WORKSPACE_MCP_PENDING_REVIEW,
-} from "@zcode/shared";
+} from "@zcode/shared/test-ids";
+import { Anchor, Cable } from "lucide-react";
+import { Button } from "@/components/ui/button.js";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import {
-  setPendingSettingsPluginIntent,
   setPendingSettingsSectionIntent,
+  setPendingSettingsPluginIntent,
 } from "@/lib/settingsNavigation.js";
 import { logger } from "@/logger.js";
 import { runUserAction } from "@/lib/userActionTelemetry.js";
@@ -47,15 +45,26 @@ function setReminderState(key: string, state: ReminderState): void {
   reminderListeners.forEach((listener) => listener());
 }
 
-const workspaceHookPendingDismissStore = new WorkspaceHookPendingDismissStore();
-
 /**
- * MCP 待信任提示的 dismiss 记录：与 Hooks 同一套「不落盘、按 bundle 幂等」语义。
- * 拆成独立实例，避免两个门禁共用 key 空间互相压掉提示。
+ * 软门禁 dismiss store：轻量模块级 Set。
+ * 幂等 key = sessionId + bundleDigest；bundle 变化后提示条重新出现。
+ * 不落盘——刷新或重载后重新提示，符合「用户应该知道」的产品语义。
  */
+class WorkspaceHookPendingDismissStore {
+  private dismissed = new Set<string>();
+
+  dismiss(sessionId: string, bundleDigest: string): void {
+    this.dismissed.add(`${sessionId}:${bundleDigest}`);
+  }
+
+  isDismissed(sessionId: string, bundleDigest: string): boolean {
+    return this.dismissed.has(`${sessionId}:${bundleDigest}`);
+  }
+}
+
 const workspaceMcpPendingDismissStore = new WorkspaceHookPendingDismissStore();
 
-interface WorkspaceHookAdmissionInfo {
+export interface WorkspaceHookAdmissionInfo {
   pendingCount: number;
   bundleDigest: string;
   workspaceIdentity?: string;
@@ -244,7 +253,7 @@ export const WorkspaceMcpPendingIndicator = memo(function WorkspaceMcpPendingInd
           type="button"
           variant="ghost"
           size="icon-md"
-          data-testid={TID_V4_WORKSPACE_MCP_PENDING_TRIGGER}
+          data-testid={TID_V4_WORKSPACE_HOOK_PENDING_TRIGGER}
           aria-label={intl.formatMessage({ id: "chat.workspaceMcpPending.label" })}
           aria-description={message}
           className="relative text-foreground-subtle"
@@ -252,7 +261,7 @@ export const WorkspaceMcpPendingIndicator = memo(function WorkspaceMcpPendingInd
           <Cable className="size-4" />
           {!reminderState ? (
             <span
-              data-testid={TID_V4_WORKSPACE_MCP_PENDING_UNREAD}
+              data-testid={TID_V4_WORKSPACE_HOOK_PENDING_UNREAD}
               aria-hidden="true"
               className="pointer-events-none absolute right-0.5 top-0.5 size-1.5 rounded-full bg-brand"
             />
@@ -263,7 +272,7 @@ export const WorkspaceMcpPendingIndicator = memo(function WorkspaceMcpPendingInd
         side="top"
         align="start"
         collisionPadding={12}
-        data-testid={TID_V4_WORKSPACE_MCP_PENDING_POPOVER}
+        data-testid={TID_V4_WORKSPACE_HOOK_PENDING_POPOVER}
         aria-label={intl.formatMessage({ id: "chat.workspaceMcpPending.label" })}
         className="w-80 max-w-[calc(100vw-24px)] gap-3 border-popover-border p-3"
       >
@@ -344,7 +353,6 @@ export const WorkspaceMcpPendingBanner = memo(function WorkspaceMcpPendingBanner
   const handleDismiss = useCallback(() => {
     if (!admission) return;
     workspaceMcpPendingDismissStore.dismiss(sessionId, admission.bundleDigest);
-    // 模块级 Set 的写入不属于 React 状态，memo 组件不会自行重渲染。
     setDismissRevision((revision) => revision + 1);
   }, [admission, sessionId]);
 

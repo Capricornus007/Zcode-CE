@@ -1,4 +1,3 @@
-// Modified by ZCode: 搬自上游 zai-org/ZCode aac47556 (Apache-2.0)；按本仓 docs/development/copy-and-format.md §3 去掉注释里的 markdown 强调，其余与上游一致。
 // ============================================================
 // workflowRuns 归约的留白分支：`hole-reached` / `hole-filled`，以及阶段表上的留白下标
 // ============================================================
@@ -27,7 +26,7 @@ function readEpoch(value: unknown): number | undefined {
 }
 
 /**
- * `run-launched.holes` / `hole-filled.holes` 的搬运：下标指向被接受的那张 `phaseNames`，所以
+ * `run-launched.holes` / `hole-filled.holes` 的搬运：下标指向**被接受的**那张 `phaseNames`，所以
  * 越界、非整数、重复一律丢——越界的下标会让侧栏把一盏虚线灯画到一个不存在的站上。一项都不剩时
  * 返回 `undefined`：键不建。
  */
@@ -61,7 +60,7 @@ export function readPhaseNames(raw: unknown): string[] | undefined {
 }
 
 /**
- * `hole-reached`：run 走到一个开着的留白，那条分支停驻。按站点 id upsert——循环里同一站点会停驻
+ * `hole-reached`：run 走到一个开着的留白，那条分支停驻。按**站点 id** upsert——循环里同一站点会停驻
  * 第二个 ordinal，表里只留最新的；重放同一条事件逐字节无变化（顶层的结构比对随即返回 null）。
  * `name` 是这条记录存在的全部理由（每个面都按名字标它），缺席只抬水位。触界与 nodes / actors 同族：
  * 拒绝新条目、已有条目照常更新、置 truncated。

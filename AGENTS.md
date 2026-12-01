@@ -54,18 +54,20 @@
 
 以下命令从仓库根目录执行：
 
-| 用途             | 命令                                      |
-| ---------------- | ----------------------------------------- |
-| 类型检查         | `pnpm typecheck`                          |
-| Lint             | `pnpm lint` / `pnpm lint:fix`             |
-| 格式检查         | `pnpm fmt:check`                          |
-| 桌面开发         | `pnpm dev:desktop`                        |
-| Web 开发         | `pnpm dev:web`                            |
-| 提交前检查       | `pnpm verify:pre-push`（Lint 与架构检查） |
-| 架构检查         | `pnpm architecture:check --changed`       |
-| 模块阅读包       | `pnpm architecture:context <module-id>`   |
-| 未使用依赖与导出 | `pnpm knip`                               |
-| 导出引用查询     | `pnpm dep:refs --list-exports <file>`     |
+| 用途             | 命令                                                      |
+| ---------------- | --------------------------------------------------------- |
+| 类型检查         | `pnpm typecheck`                                          |
+| Lint             | `pnpm lint` / `pnpm lint:fix`                             |
+| 格式检查         | `pnpm fmt:check`                                          |
+| 桌面开发         | `pnpm dev:desktop`                                        |
+| Web 开发         | `pnpm dev:web`                                            |
+| 提交前检查       | `pnpm verify:pre-push`（工作区、Lint、schema 与架构检查） |
+| 架构检查         | `pnpm architecture:check --changed`                       |
+| 模块阅读包       | `pnpm architecture:context <module-id>`                   |
+| 未使用依赖与导出 | `pnpm knip`                                               |
+| 导出引用查询     | `pnpm dep:refs --list-exports <file>`                     |
+
+App 业务单测已退役，不新增或恢复 App 业务单测 test/spec 或 `contract.test.ts`；保留 CLI、CUA、E2E、浏览器验收和工程门禁测试。工程 Vitest 使用 `pnpm test:engineering <文件>`，push 自动运行 `pnpm test:engineering:affected --scope push`，CLI/CUA 使用各包独立入口，不默认全量。范围见 [测试规格](docs/testing/unit-test-quality.md)，推送合同见 [pre-push 说明](docs/testing/pre-push-hook.md)。
 
 测试入口以目标包当前的 `package.json` 和实际测试文件为准，不假定存在统一的单测或 E2E 命令。
 
@@ -82,8 +84,9 @@
 
 - 代码改动使用 `.agents/skills/architecture-governance/SKILL.md`，先运行架构检查，再读取目标模块的受控上下文。
 - 避免重复状态和多条写入路径。明确唯一所有者、接口、依赖方向、事件顺序与幂等边界，不能用超时掩盖同步问题。
-- 有行为改动时先补充对应测试；交互改动需要 E2E 场景。检查测试与实现是否一致，并实际执行可用的验证。未执行或环境受限时如实说明。
+- App 行为改动先更新 spec，确定 E2E、浏览器验收或可重复运行时场景；交互改动先维护 E2E 再改实现。工程工具、CLI/CUA 先补其回归测试。实际执行必要验证，未执行或环境受限时如实说明。
 - 修复 bug 时用中文注释说明原因和修复依据。发现设计缺陷时先与用户对齐，不不断增加兜底分支。
+- PR 描述须说明背景、设计意图与修改前后行为；包含 bugfix 时逐项说明触发场景、根因证据、修复机制及回归验证，并尽量关联已有工单链接。未确认的根因或引入提交如实标注，不根据模块或时间接近推断归因。
 - 涉及状态、时序、远端或异步同步的方案，用图展示所有者及事件顺序。
 - 必须执行 `pnpm typecheck` 和 `pnpm lint`，报告真实结果，不将已有失败写成通过。
 - 使用异步文件和网络 IO；跨包导入使用公开入口，遵守现有路径别名。
@@ -134,6 +137,12 @@
 - 本仓库不引入外部 relay；远控鉴权、心跳与 attachment 调度都在本机 `web-service` 内完成，不保存任务队列、快照等业务状态。
 - 已接受的 busy/running 输入由 CLI/runtime `CommandInbox` 串行 admission；Renderer 只保留未提交草稿与 pending optimistic overlay，Host owner/lease 负责路由。
 - 保留 owner/lease、跨 Host 路由和 stale run 防护，不能仅根据单一路径删除边界判断。
+
+> **上游形态说明**：本节「手机远控连接桌面已有 Host attachment」与「外部 relay」两条描述的是**上游产品**的形态，不是本仓库现状 —— 它们是「如果要做，按这个边界做」的约束；判断某条链路是否存在时以源码与实测为准，不要按这两句推定。
+>
+> 上游实测（`zai-org/ZCode` 的 `v3.14.3` = `29628c9`，其**唯一父提交**即开源提交 `872ad96 feat: open source`）：官方开源版移除的是**产品面**（云 relay 服务、配对/扫码服务器、移动壳/PWA/推送），**协议与传输层接缝自基线起就存在**（`872ad96:packages/shared/src/task-realtime-core.ts:102-103` 的 `relay_owner` / `relay_bridge` 枚举）；云 relay 从未进入开源版（`relayWsUrl` / `mid=` / 配对码 全仓 0 命中）。`v3.14.3` 的「移动端远程控制」入口是 **Bot Channel（IM 机器人）** 的渠道选择器，不是中继。
+>
+> 本仓库现状（按源码）：远控是**自托管**形态（桌面端 spawn 服务端进程，浏览器经 `?token` 连它，见 `packages/desktop/src/main/web-service/`），**不引入中继**。IM 机器人（Bot Channel）**与官方同步、默认关闭、用户同意后即可使用**（`packages/services/src/bots/`、`packages/shared/src/bots.ts`，入站路由自研 `/bot/**` 默认不注册，`ff544f2`）；与上游的**有意偏离在形态**（我们做自托管 Web 控制，不把 IM 机器人当工作台），**不在「做不做」**；两条路径标签页共存，Web 控制默认开、Chat bot 默认关。**桌面端 UI 已接线**（`BotsDialog.tsx` + 4 子组件 + `botsUi.ts`，宿主层注入 `imBot` 通道；spec `docs/development/135-bot-management-ui.md`）。注意「桌面端没有任何入站服务」**对上游成立、对本仓库不成立**（CE 的 web-service 会 spawn 并监听）。
 
 ## Workspace Identity
 

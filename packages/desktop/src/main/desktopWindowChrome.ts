@@ -17,7 +17,7 @@ import {
   desktopMenuMessageIds,
   getDesktopMenuMessage,
   isTrustedCodingPlanWebviewOrigin,
-  resolveZaiBusinessBaseUrl,
+  isTrustedRewardsUrl,
   PlatformChannels,
 } from "@zcode/shared";
 import { loadWindow, type WindowBootstrapOptions } from "./desktopHostProcess.js";
@@ -34,17 +34,15 @@ import {
   resolveDesktopZoomLevelFromFactor,
 } from "./desktopZoom.js";
 import { resolveDesktopWindowChromeState } from "./desktopWindowChromeState.js";
-// F9(上游 aac47556):did-attach-webview 上为 browser guest 安装蓝牙设备选择守卫。
-import { installEmbeddedBrowserBluetoothDeviceGuard } from "./embeddedBrowserBluetoothGuard.js";
-import { getEmbeddedBrowserDevicePicker } from "./embeddedBrowserPermissionUiBridge.js";
-// F5(上游 aac47556):will/did-attach-webview 的插件 UI 沙箱分支。
-import { getPluginSandboxHost, isPluginSandboxSrc } from "./pluginSandbox/index.js";
 import {
   MIN_DESKTOP_WINDOW_HEIGHT,
   MIN_DESKTOP_WINDOW_WIDTH,
   resolveDesktopWindowSize,
   type DesktopWindowSize,
 } from "./desktopWindowSize.js";
+import { getPluginSandboxHost, isPluginSandboxSrc } from "./pluginSandbox/index.js";
+import { installEmbeddedBrowserBluetoothDeviceGuard } from "./embeddedBrowserBluetoothGuard.js";
+import { getEmbeddedBrowserDevicePicker } from "./embeddedBrowserPermissionUiBridge.js";
 // CDP-on-guest pivot：内置浏览器改回 `<webview>` 渲染，宿主 BrowserWindow 需重新开 webviewTag，
 // 并在 will/did-attach-webview 里做 guest 硬化 + URL 白名单 + popup 路由回内部 tab。
 const ALLOWED_EMBEDDED_BROWSER_PROTOCOLS = new Set([
@@ -56,7 +54,7 @@ const ALLOWED_EMBEDDED_BROWSER_PROTOCOLS = new Set([
 ]);
 const ALLOWED_EMBEDDED_BROWSER_NEW_WINDOW_PROTOCOLS = new Set(["http:", "https:"]);
 const EXTERNAL_BROWSER_DISPOSITIONS = new Set(["background-tab"]);
-
+const CODING_PLAN_ZAI_PAYPAL_RELAY_HOSTS = new Set(["api.z.ai", "api.z.ai"]);
 const embeddedBrowserJavaScriptDialogPreloadPath = join(
   import.meta.dirname,
   "../preload/embeddedBrowserJavaScriptDialog.cjs",
@@ -406,7 +404,7 @@ function isCodingPlanPaypalNavigationUrl(url: string): boolean {
     // 后端下发的 PayPal approveUrl 可能先指向 Z.AI 支付 API 中转地址，
     // 由该地址再 302 到 PayPal。中转 URL 也必须留在当前 webview，否则会被系统浏览器接管。
     return (
-      ["https://api.z.ai", resolveZaiBusinessBaseUrl()].includes(parsed.origin) &&
+      CODING_PLAN_ZAI_PAYPAL_RELAY_HOSTS.has(parsed.hostname) &&
       parsed.pathname.startsWith("/api/pay/paypal/")
     );
   } catch {
@@ -461,6 +459,7 @@ function attachEmbeddedBrowserWindowOpenHandler(options: {
   hostWebContents: WebContents;
   guestWebContents: WebContents;
   isCodingPlanGuest: boolean;
+  isRewardsGuest: boolean;
   resolveBrowserViewOwner?: (webContentsId: number) =>
     | {
         workspaceKey: string;
@@ -578,6 +577,22 @@ function attachEmbeddedBrowserWindowOpenHandler(options: {
   });
 
   options.guestWebContents.on("will-navigate", (event, url) => {
+    if (options.isRewardsGuest) {
+      if (
+        isTrustedRewardsUrl(url, {
+          dev: !app.isPackaged,
+          e2e: process.env.VITE_ZCODE_E2E_STORE_BRIDGE === "1",
+        })
+      )
+        return;
+      // 邀请页离开受信任路径必须外开，不能让第三方页面使用已注入凭据的容器。
+      event.preventDefault();
+      if (isAllowedEmbeddedBrowserNewWindowUrl(url))
+        void shell
+          .openExternal(url)
+          .catch(() => options.logger.warn("[rewards] external navigation failed"));
+      return;
+    }
     const guestUrl =
       typeof options.guestWebContents.getURL === "function"
         ? options.guestWebContents.getURL()
@@ -760,10 +775,10 @@ export function createBrowserWindow(options: {
   win.on("maximize", () => syncDesktopWindowChromeState(win));
   win.on("unmaximize", () => syncDesktopWindowChromeState(win));
   attachWindowsWindowRepaint(win);
-  // Modified by ZCode: 自上游 aac47556 (Apache-2.0) 增量并入(F5):guest 种类队列(含插件 UI 沙箱)。
-  // will-attach 与 did-attach 按顺序配对;did-attach 据此分派 guest 策略。
+  // will-attach 与 did-attach 按顺序配对；队列元素记录 guest 种类，did-attach 据此分派策略。
   const pendingWebviewGuestKinds: Array<
-    { kind: "browser" | "codingPlan" } | { kind: "pluginSandbox"; sandboxId: string }
+    | { kind: "browser" | "codingPlan"; isRewards: boolean }
+    | { kind: "pluginSandbox"; sandboxId: string }
   > = [];
 
   win.webContents.once("did-finish-load", () => {
@@ -797,7 +812,7 @@ export function createBrowserWindow(options: {
     // Coding Plan 官网页例外：它需要 window.zcodeBridge 回传购买完成信号，
     // 改用专用 preload（codingPlanWebview.ts），其余 webview 保持原生 Dialog 桥。
     const targetUrl = params.src ?? "about:blank";
-    // F5(上游 aac47556):插件 UI 沙箱 guest——独立分支,不走内置浏览器的 preload / allowpopups / 协议白名单。
+    // 插件 UI 沙箱 guest：独立分支，不走内置浏览器的 preload / allowpopups / 协议白名单。
     if (isPluginSandboxSrc(targetUrl)) {
       const host = getPluginSandboxHost();
       const decision = host?.configureGuest({
@@ -819,6 +834,18 @@ export function createBrowserWindow(options: {
     webPreferences.preload = isCodingPlanWebview
       ? codingPlanWebviewPreloadPath
       : embeddedBrowserJavaScriptDialogPreloadPath;
+    const isRewardsWebview = isTrustedRewardsUrl(targetUrl, {
+      dev: !app.isPackaged,
+      e2e: process.env.VITE_ZCODE_E2E_STORE_BRIDGE === "1",
+    });
+    if (isRewardsWebview) {
+      webPreferences.preload = join(import.meta.dirname, "../preload/rewardsWebview.cjs");
+      if (!app.isPackaged)
+        webPreferences.additionalArguments = [
+          ...(webPreferences.additionalArguments ?? []),
+          "--zcode-rewards-dev",
+        ];
+    }
     webPreferences.contextIsolation = true;
     webPreferences.nodeIntegration = false;
     webPreferences.nodeIntegrationInSubFrames = true;
@@ -845,12 +872,17 @@ export function createBrowserWindow(options: {
       return;
     }
 
-    pendingWebviewGuestKinds.push({ kind: isCodingPlanWebview ? "codingPlan" : "browser" });
+    pendingWebviewGuestKinds.push({
+      kind: isCodingPlanWebview ? "codingPlan" : "browser",
+      isRewards: isRewardsWebview,
+    });
   });
 
   win.webContents.on("did-attach-webview", (_event, guestWebContents) => {
-    const guestKind = pendingWebviewGuestKinds.shift() ?? { kind: "browser" as const };
-    // F5(上游 aac47556):沙箱 guest 交给沙箱 host 的 attach(端口/导航策略独立)。
+    const guestKind = pendingWebviewGuestKinds.shift() ?? {
+      kind: "browser" as const,
+      isRewards: false,
+    };
     if (guestKind.kind === "pluginSandbox") {
       getPluginSandboxHost()?.attachGuest({
         guest: guestWebContents,
@@ -866,11 +898,11 @@ export function createBrowserWindow(options: {
       // PayPal/relay 的 30x 重定向不保证逐跳触发 will-navigate。
       // Coding Plan guest 身份必须按初始 src 粘住，不能由当前 URL 解防护。
       isCodingPlanGuest: guestKind.kind === "codingPlan",
+      isRewardsGuest: guestKind.isRewards,
       logger: options.logger,
     });
-    // F9(上游 aac47556):蓝牙设备选择事件挂在 guest WebContents 上(Session 只覆盖
-    // hid/usb/serial);仅内置浏览器 guest 安装守卫,阻断 Electron 未监听时静默授权
-    // 第一个设备的默认行为。设备选择器在桥未装配时缺省取消请求(安全默认)。
+    // 蓝牙设备选择事件挂在 guest WebContents 上（Session 只覆盖 hid/usb/serial）；
+    // 仅内置浏览器 guest 安装守卫，阻断 Electron 未监听时静默授权第一个设备的默认行为。
     if (guestKind.kind === "browser") {
       installEmbeddedBrowserBluetoothDeviceGuard(guestWebContents, options.logger.warn, {
         devicePicker: getEmbeddedBrowserDevicePicker(),

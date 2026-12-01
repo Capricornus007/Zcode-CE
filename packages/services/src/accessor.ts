@@ -1,6 +1,17 @@
+import type { IRemoteProjectService } from "#src/remote-projects/contract.js";
+import type { ITaskGroupService } from "#src/task-groups/contract.js";
+import type { WindowProjectDirectoryServices } from "#src/window-project-directory/contract.js";
+import type { IProjectService } from "#src/project/contract.js";
+import type { IGenUiService } from "./gen-ui/contract.js";
 import { IOffPeakTaskService } from "./session/offPeakTask.js";
+import type { IHighspeedCardService } from "./highspeed/highspeedCard.js";
+import type { IPluginUiBridgeService } from "./plugin-ui-bridge/contract.js";
+import type { IPluginUiSamplingService } from "./plugin-ui-bridge/samplingContract.js";
+import type { IPluginUiAppToolsService } from "./plugin-ui-bridge/appToolsContract.js";
 import type { IFileService } from "./file/file.js";
 import type { IMediaPreviewService } from "./media-preview/mediaPreview.js";
+import type { ICloudContentService } from "#src/cloud-content/cloudContent.js";
+import type { IMarketingTouchService } from "#src/marketing-touch/marketingTouch.js";
 import type { IGitService } from "./git/git.js";
 import type { IGitCheckpointService } from "./git/gitCheckpoint.js";
 import type { ISystemService } from "./system/system.js";
@@ -12,6 +23,8 @@ import type { IZCodeTaskService } from "./session/zcodeTaskService.js";
 import type { IZCodeAgentService } from "./zcode-agent/zcodeAgent.js";
 import type { IZCodeSessionService } from "./zcode-session/zcodeSession.js";
 import type { ICuaPermissionService } from "./cua-permission-broker/cuaPermissionService.js";
+import type { IBotsService } from "./bots/bots.js";
+import type { IWorkspaceRegistryService } from "./session/workspaceRegistry.js";
 import type { IFileWatcherService } from "./fileWatcher/fileWatcher.js";
 import type { IOAuthService } from "./oauth/oauth.js";
 import type {
@@ -24,8 +37,9 @@ import type { IClientConfigService } from "./client-config/clientConfig.js";
 import type { IClientScenesService } from "./client-scenes/clientScenes.js";
 import type { ISkillsService } from "./skills/skills.js";
 import type { ISkillSyncService } from "./skill-sync/skillSync.js";
+import type { IDeviceSyncStateService, IUserConfigSyncService } from "./data-sync/index.js";
+import type { IProviderProvisioningStatusService } from "./provider-provisioning-status/index.js";
 import type { IMcpSyncService } from "./mcp-sync/mcpSync.js";
-import type { IGenUiService } from "./gen-ui/contract.js";
 import type { IPluginSyncService } from "./plugin-sync/pluginSync.js";
 import type { IPluginsService } from "./plugins/plugins.js";
 import type { IPluginManagementService } from "./plugins/pluginManagement.js";
@@ -33,20 +47,27 @@ import type { ISubagentsService } from "./subagents/subagents.js";
 import type { ICommandsService } from "./commands/commands.js";
 import type { IHooksService } from "./hooks/hooks.js";
 import type { IMemoryService } from "./memory/memory.js";
+import type { IOutputStyleService } from "./output-style/outputStyle.js";
 import type { ISettingsSyncService } from "./settings-sync/settingsSync.js";
 import type { IFeedbackService } from "./feedback/feedback.js";
 import type { IPromptAttachmentTransferService } from "./prompt-attachment-transfer/promptAttachmentTransfer.js";
 import type { IWindowControllerService } from "./window-controller/windowController.js";
+import type { ISourceServerWorkspaceService } from "./source-server-workspace/sourceServerWorkspace.js";
+import type { ISourceServerManagementService } from "./source-server-management/sourceServerManagement.js";
 import type { IOnboardingRecordService } from "./onboarding/onboardingRecord.js";
 import type { IConversationShareService } from "./conversation-share/conversationShare.js";
-import type { IWorkspaceRegistryService } from "./session/workspaceRegistry.js";
 import type { IWorkspaceMaintenanceService } from "./workspace-maintenance/contract.js";
-import type { IBotsService } from "./bots/bots.js";
 
 /** UI 层消费的统一服务接口 */
 export interface IServiceAccessor {
+  readonly taskGroupService?: ITaskGroupService;
+  readonly projectService?: IProjectService;
+  readonly remoteProjectService?: IRemoteProjectService;
+  readonly windowProjectDirectory?: WindowProjectDirectoryServices;
   readonly fileService: IFileService;
   readonly mediaPreviewService?: IMediaPreviewService;
+  readonly cloudContentService?: ICloudContentService;
+  readonly marketingTouchService?: IMarketingTouchService;
   readonly gitService: IGitService;
   readonly gitCheckpointService: IGitCheckpointService;
   readonly systemService: ISystemService;
@@ -64,42 +85,49 @@ export interface IServiceAccessor {
   // CUA 是 opt-in 内测特性：local macOS host 提供，远端 等 host 没有。可选避免连锁必填。
   readonly cuaPermissionService?: ICuaPermissionService;
   readonly conversationShareService: IConversationShareService;
+  readonly botsService: IBotsService;
   readonly fileWatcherService: IFileWatcherService;
   readonly oauthService: IOAuthService;
   /** 当前 Environment 的 Provider 配置与设置视图。 */
   readonly providerSettingsService: IProviderSettingsService;
   /** 当前 Environment Registry 发布的唯一模型选择 View。 */
   readonly modelSelectionService: IModelSelectionService;
+  /** Source Server 端 workspace 身份解析；本地 Host 也注册一份以保持合同一致。 */
+  readonly sourceServerWorkspaceService: ISourceServerWorkspaceService;
+  /** 仅桌面窗口 Host 的 base attachment 注册；远端 / Web 不提供。 */
+  readonly sourceServerManagementService?: ISourceServerManagementService;
+  /** 仅桌面本机 Host 注册：数据同步页的设备同步状态。 */
+  readonly deviceSyncStateService?: IDeviceSyncStateService;
+  /** 仅桌面本机 Host 注册：数据同步页模型提供商的 Provisioning lane 状态与重试。 */
+  readonly providerProvisioningStatusService?: IProviderProvisioningStatusService;
   readonly usageStatsService: IUsageStatsService;
   readonly codingPlanSubscriptionService: ICodingPlanSubscriptionService;
   readonly clientConfigService: IClientConfigService;
   readonly clientScenesService: IClientScenesService;
   /** 闲时任务管理（独立服务面）。 */
   readonly offPeakTaskService: IOffPeakTaskService;
+  readonly highspeedCardService: IHighspeedCardService;
   /**
-   * 工作区注册表（M1.3）：侧栏枚举的唯一真相源。
+   * 工作区注册表（M1.3·CE 线增量）：侧栏枚举的唯一真相源。
    * 旧 server wire / 测试 double 可不提供——缺省时客户端必须回落到「本客户端显式列出」，
    * 而不是把空列表当成事实（见 docs/development/workspace-registry.md §3.2）。
    */
   readonly workspaceRegistryService?: IWorkspaceRegistryService;
   /** 工作区删除与数据清理；旧 host 未注册该 channel 时缺席（UI 只提供「从列表移除」）。 */
   readonly workspaceMaintenanceService?: IWorkspaceMaintenanceService;
-  /**
-   * Bot 管理面（ce.5）：远控面板「IM 机器人」标签页与 BotsDialog 的数据源。
-   * 与上游一致为必填：createLocalServices 在所有 host（desktop / web server / stdio）
-   * 都注册 IBotsService，channel 由 exposeOnChannelServer 自动暴露。
-   */
-  readonly botsService: IBotsService;
   readonly skillsService: ISkillsService;
   readonly skillSyncService: ISkillSyncService;
   readonly mcpSyncService: IMcpSyncService;
   /** 插件 UI 桥；web 或旧 host 可不提供，UI 据此回退普通 MCP 卡片。 */
-  // Modified by ZCode: 增量自上游 aac47556——UI 桥接入位（gen-ui + plugin-ui，web/旧 host 可不提供）。
   readonly genUiService?: IGenUiService;
-  readonly pluginUiBridgeService?: import("./plugin-ui-bridge/contract.js").IPluginUiBridgeService;
-  readonly pluginUiSamplingService?: import("./plugin-ui-bridge/samplingContract.js").IPluginUiSamplingService;
-  readonly pluginUiAppToolsService?: import("./plugin-ui-bridge/appToolsContract.js").IPluginUiAppToolsService;
+  readonly pluginUiBridgeService?: IPluginUiBridgeService;
+  /** 页面 sampling；只有桌面本地任务开放。 */
+  readonly pluginUiSamplingService?: IPluginUiSamplingService;
+  /** App-Provided Tools；只有桌面本地 agent 时存在。 */
+  readonly pluginUiAppToolsService?: IPluginUiAppToolsService;
   readonly pluginSyncService: IPluginSyncService;
+  /** 数据同步：子智能体 / 命令 / 钩子共用的用户配置同步通道（按 category 区分）。 */
+  readonly userConfigSyncService: IUserConfigSyncService;
   readonly pluginsService: IPluginsService;
   /** 设置页插件管理（UI 不再直触 zcodeAgentService 的 plugins/* 面） */
   readonly pluginManagementService: IPluginManagementService;
@@ -107,6 +135,7 @@ export interface IServiceAccessor {
   readonly commandsService: ICommandsService;
   readonly hooksService: IHooksService;
   readonly memoryService: IMemoryService;
+  readonly outputStyleService: IOutputStyleService;
   readonly settingsSyncService: ISettingsSyncService;
   readonly feedbackService: IFeedbackService;
   readonly promptAttachmentTransferService: IPromptAttachmentTransferService;

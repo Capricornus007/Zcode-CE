@@ -14,10 +14,16 @@ import {
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 32 * 1024 * 1024;
 
-interface FeedbackLogSource {
+export interface FeedbackLogSource {
   directory: string;
   archivePrefix: string;
   exitLogsOnly?: boolean;
+  /** 只收集根目录下列出的文件名；用于允许单文件进入归档的配置入口。 */
+  includeFileNames?: readonly string[];
+  /** 默认只收集本地当天修改的文件；配置文件可关闭该限制。 */
+  onlyCurrentDay?: boolean;
+  /** 配置文件使用结构化安全投影，避免把插件自定义敏感项上传。 */
+  contentPolicy?: "diagnostic" | "cli-config";
 }
 
 function decodeDiagnosticLog(buffer: Buffer): string | null {
@@ -83,15 +89,18 @@ export async function createFeedbackDiagnosticArchive(options: {
           if (entry.isSymbolicLink()) continue;
           const absolutePath = join(directory, entry.name);
           const name = posix.join(prefix, entry.name);
-          if (entry.isDirectory() && !source.exitLogsOnly) {
+          const isExplicitFileSource = source.includeFileNames !== undefined;
+          if (entry.isDirectory() && !source.exitLogsOnly && !isExplicitFileSource) {
             await walk(absolutePath, name, depth + 1);
             continue;
           }
           if (
             !entry.isFile() ||
-            !(source.exitLogsOnly
-              ? entry.name.endsWith(".exit.log")
-              : /(?:\.log(?:\.\d+)?|\.jsonl|\.ndjson)$/i.test(entry.name))
+            (isExplicitFileSource
+              ? !source.includeFileNames!.includes(entry.name)
+              : !(source.exitLogsOnly
+                  ? entry.name.endsWith(".exit.log")
+                  : /(?:\.log(?:\.\d+)?|\.jsonl|\.ndjson)$/i.test(entry.name)))
           )
             continue;
           if ((await realpath(absolutePath).catch(() => null)) !== absolutePath) {
@@ -104,7 +113,7 @@ export async function createFeedbackDiagnosticArchive(options: {
             info.nlink !== 1 ||
             info.size > MAX_FILE_BYTES ||
             totalBytes + info.size > budget ||
-            !isToday(info.mtimeMs)
+            (source.onlyCurrentDay !== false && !isToday(info.mtimeMs))
           ) {
             skipLogFile("metadata-policy");
             continue;
@@ -125,7 +134,7 @@ export async function createFeedbackDiagnosticArchive(options: {
               opened.nlink !== 1 ||
               opened.ino !== info.ino ||
               opened.dev !== info.dev ||
-              !isToday(opened.mtimeMs) ||
+              (source.onlyCurrentDay !== false && !isToday(opened.mtimeMs)) ||
               opened.size > MAX_FILE_BYTES ||
               totalBytes + opened.size > budget
             ) {

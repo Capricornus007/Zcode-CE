@@ -16,10 +16,16 @@ export const ZCODE_CUA_OFFICIAL_MCP_NAMESPACE_NAME = "plugin:computer-use:comput
 // bootstrap + cli/plugin-host-command.ts 复用此常量识别 official zcode-cua plugin server，避免字面量漂移。
 export const ZCODE_PLUGIN_ID_ENV_KEY = "ZCODE_PLUGIN_ID";
 
-export type McpSource = "mcp" | "zcodeagentmcp";
+export type McpSource =
+  | "mcp"
+  | "zcodeagentmcp"
+  | "claudeclimcp"
+  | "geminiclimcp"
+  | "codexclimcp"
+  | "opencodemcp";
 export type CliMcpSource = Exclude<McpSource, "mcp">;
 export type McpScope = "common" | "user" | "workspace";
-export type McpFileFormat = "json";
+export type McpFileFormat = "json" | "toml";
 
 // Single MCP server configuration
 export interface McpServerConfig {
@@ -28,6 +34,7 @@ export interface McpServerConfig {
   command?: string; // stdio server command
   args?: string[]; // stdio server arguments
   env?: Record<string, string>; // stdio server environment variables
+  environment?: Record<string, string>; // 兼容导入配置；执行时统一为 env
   headers?: Record<string, string>; // HTTP/SSE server request headers
   http_headers?: Record<string, string>; // 兼容旧配置字段，历史 BigModel MCP 配置会把鉴权头写在这里
   oauth?: McpOAuthConfig; // HTTP/SSE OAuth 机器凭据配置
@@ -116,6 +123,10 @@ export interface McpConfig {
     mcpServers: Record<string, McpServerConfig>;
   };
   zcodeagentmcp: CliMcpConfig;
+  claudeclimcp: CliMcpConfig;
+  geminiclimcp: CliMcpConfig;
+  codexclimcp: CliMcpConfig;
+  opencodemcp: CliMcpConfig;
 }
 
 export interface ZCodeMcpServer {
@@ -351,6 +362,8 @@ export function convertToZCodeAgentMcpServer(
     // "cmd /c npx ..." 会被双重包裹成 "cmd.exe /c cmd /c npx ..." 导致连接失败。
     // 这里把 cmd /c 包衣拆掉，直接使用内部命令。
     const { command, args } = normalizeMcpStdioCommand(config.command, config.args);
+    // 文件解析支持 environment；DTO 不能漏掉它，否则审核与实际 env 不同。
+    const env = config.env ?? config.environment;
     return {
       name,
       ...(scope ? { scope } : {}),
@@ -458,4 +471,12 @@ function isValidMcpOAuthConfig(value: unknown): value is McpOAuthConfig {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export interface WorkspaceMcpTrustDecision {
+  workspacePath: string;
+  workspaceIdentity?: string;
+  serverName: string;
+  declarationDigest: string;
+  trusted: boolean;
 }

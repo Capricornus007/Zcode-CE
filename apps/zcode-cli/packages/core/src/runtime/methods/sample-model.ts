@@ -1,4 +1,3 @@
-// Modified by ZCode: ported from zai-org/ZCode v3.15.1 (aac47556, Apache-2.0) for CE 3.15.1-ce.1.
 import type { McpAppsSamplingParams, McpAppsSamplingResult } from "@zcode/shared/mcp-apps";
 import { mcpAppsSamplingParamsSchema, mcpAppsSamplingResultSchema } from "@zcode/shared/mcp-apps";
 import {

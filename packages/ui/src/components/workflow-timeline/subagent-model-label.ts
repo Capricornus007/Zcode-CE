@@ -1,10 +1,9 @@
-// Modified by ZCode: F6: 采用上游 3.15.1 版补 workflowActorModelLabels 导出(纯函数 +24 行, CE 无自研)。
-import { thoughtLevelLabelId } from "@/chat-input-toolbar/thoughtLevelOptions.js";
+import { thoughtLevelLabelId } from "@/chat-input-toolbar/thoughtLevelLabels.js";
 import { parseModelPickerValue } from "@/lib/zcodeSessionProjection.js";
 import { formatProviderModelLabel } from "@/v4/composer/modelTriggerDisplay.js";
 
 /**
- * 子代理模型的词：run 上存的是规范串
+ * 子代理模型的**词**：run 上存的是规范串
  * `providerId/modelId[$reasoningLevel]`——那是给机器回填用的，不是给人读的。团队套餐的
  * providerId 是一个 UUID，原样贴到屏幕上，用户第一眼看到的就是一串十六进制。
  *
@@ -32,7 +31,7 @@ export interface WorkflowSubagentModelDeps {
   formatMessage: FormatMessage;
   /**
    * providerId → 会话模型清单里的 provider 名。缺席（或查不到）时退回裸 modelId——
-   * 这是刻意的兜底：解析不到名字也绝不把 providerId 摆出来。
+   * 这是**刻意**的兜底：解析不到名字也绝不把 providerId 摆出来。
    */
   providerName?: (providerId: string) => string | undefined;
 }

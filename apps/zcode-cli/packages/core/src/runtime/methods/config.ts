@@ -29,6 +29,7 @@ import type { AgentRuntimeInternal } from "../internal.js";
 import { cloneModelSelection } from "../model-selection.js";
 import { applyRuntimeExecutionState } from "../execution-state.js";
 
+import { mirrorSubagentInteractionEvent } from "../../subagent/tool-event-mirror.js";
 import { orderProviderVisibleToolContracts } from "../../tool/provider-visible-order.js";
 import { projectToolModelContract } from "../../tool/model-contract.js";
 import { rebuildContextPrefix } from "./context-refresh.js";
@@ -139,6 +140,11 @@ export function getTools(this: AgentRuntimeInternal, model?: Model): ModelToolCo
   if (this.cachedTools === null) {
     this.cachedTools = filterRuntimeVisibleTools.call(this, this.registry.toContracts());
   }
+  // CE 合并裁决（3.16.1）：上游落地了协议级 ToolSearch/DeferredToolCall（mode 配置制、
+  // native 走 provider 端 tool_reference + Anthropic beta header），比我们吸收 pi 的
+  // 预算制 deferral（helpers/tool-deferral.ts）覆盖更完整，两者并存会双重 ToolSearch
+  // 打架，故弃 CE 版接线改用上游门控。CE 版当时修的「ToolSearch 泄漏进声明面导致
+  // GLM 空搜」一类问题由上游 mode gating 承接（off 模式即完全不声明）。
   return this.cachedTools
     // 两个控制入口只在搜索真正开启的请求里出现；off（含 native/local 能力不足退回 off）
     // 时唯余完整目录，模型不该看到自己用不了的入口。
@@ -200,14 +206,27 @@ export function getSessionEventStore(this: AgentRuntimeInternal): SessionEventSt
  */
 export async function notifyExternalChildSessionEvent(
   this: AgentRuntimeInternal,
-  input: { childSessionId: SessionId; event: SessionEvent; traceContext?: TraceContext },
+  input: {
+    childSessionId: SessionId;
+    event: SessionEvent;
+    traceContext?: TraceContext;
+    interactionOrigin?: ChildClientPortsContext;
+  },
 ): Promise<void> {
+  const traceContext = input.traceContext ?? this.rootTraceContext;
   // 只通知、绝不 append：子 runtime 已经按自己的 sessionId 把这条事件落库了，
   // 再走父 runtime 的 append 链路会造成同一事件在共享 store 里出现两份。
-  await this.notifyEventSinks(input.event, {
-    ...(input.traceContext ?? this.rootTraceContext),
-    sessionId: input.childSessionId,
+  await this.notifyEventSinks(input.event, { ...traceContext, sessionId: input.childSessionId });
+  if (input.interactionOrigin === undefined) return;
+  // Bug 根因（2026-09-23 实机）：guarded dwf actor 的权限请求经父 broker 到了桌面，但 V4 的
+  // 确认窗只从**父会话**实时投影的 PermissionRequested 生成；这条事件只在子会话里，窗不出现，
+  // actor 永久等待。与 core subagent 同款镜像（只镜像交互，父 timeline 不收工具活动），同样只通知不 append。
+  const mirrored = mirrorSubagentInteractionEvent(input.event, {
+    ...input.interactionOrigin,
+    parentSessionId: this.sessionId,
   });
+  if (mirrored === undefined) return;
+  await this.notifyEventSinks(mirrored, { ...traceContext, sessionId: this.sessionId });
 }
 
 /**

@@ -6,13 +6,14 @@
  * 需手工拼命令且容易漏跑。本脚本统一入口。
  *
  * 关键约束（实测得出，勿改）：
- * - runner 是 node:test（Node 内置），配 --import tsx 解析 TS。
+ * - runner 按文件风格双轨分发：node:test（Node 内置，配 --import tsx 解析 TS）与
+ *   vitest（仓库根 vitest.config.ts 提供构建期 define 与项目分区）。判据见 isVitestStyle。
  * - **必须从各包目录内执行**：ui 包用 tsconfig paths 的 `@/*` 别名，
  *   node 直跑不认，从仓库根跑会 ERR_MODULE_NOT_FOUND。
  * - 不引入任何新依赖（tsx 已是根 devDependency）。
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -98,6 +99,13 @@ const TEST_PACKAGES = [
 
 /** 允许的测试文件后缀：packages 下用 TS（走 tsx），apps 下的脚本测试用 .mjs。 */
 const TEST_FILE_SUFFIXES = [".test.ts", ".test.mjs"];
+
+/**
+ * 单次 spawn 的参数总长上限。Windows CreateProcess 硬上限 32,767 字符；
+ * 这里取 24,000 留出 node/vitest 自身参数、引号包装与长路径展开的余量。
+ * 见下方 vitest 分批逻辑：ui 全量文件路径拼起来约 41K，不分批会 ENAMETOOLONG。
+ */
+const MAX_SPAWN_ARG_CHARS = 24_000;
 
 /**
  * 把 `@zcode/*` 从「构建产物 dist/」重定向到「源码 src/」的模块解析钩子（既有文件，勿另造）。
@@ -189,33 +197,144 @@ function collectTests(packageDir) {
     .map((name) => join("test", name));
 }
 
+/**
+ * 判定一个测试文件是 vitest 风格还是 node:test 风格：按 import 语句扫前若干行。
+ *
+ * 为什么按 import 而不是执行结果：node:test 下加载 vitest 文件会在注册阶段就崩
+ * （initSuite 读不到 config / "No test suite found"），报错形态与真实断言失败无法
+ * 区分——CI 上要么整包跳过（漏跑），要么整包红（假失败）。import 是最便宜且稳定的判据。
+ * 只扫文件头：vitest 导入按惯例在顶部；测试体内动态 import 不影响归类。
+ */
+function isVitestStyle(packageDir, file) {
+  const head = readFileSync(join(repoRoot, packageDir, file), "utf8").slice(0, 2048);
+  return /from\s+"vitest"/.test(head);
+}
+
 let totalTests = 0;
 let failedPackages = 0;
 
 generateTestPrerequisites();
 
-for (const packageDir of TEST_PACKAGES) {
-  const files = collectTests(packageDir);
-  if (files.length === 0) {
-    console.log(`[test] ${packageDir}: 无测试文件，跳过`);
-    continue;
+// 预收集全部包的测试清单：先算总盘子，包完成行才能输出「N/M 包 · n/total 文件」
+// 的进度。收集只是目录扫描，成本可忽略；失败计数与既有语义完全一致。
+const dryRun = process.argv.includes("--dry-run");
+const plan = TEST_PACKAGES.map((packageDir) => ({ packageDir, files: collectTests(packageDir) }));
+for (const { packageDir, files } of plan) {
+  if (files.length === 0) console.log(`[test] ${packageDir}: 无测试文件，跳过`);
+}
+const runnablePlan = plan.filter((entry) => entry.files.length > 0);
+const totalPlannedFiles = runnablePlan.reduce((sum, entry) => sum + entry.files.length, 0);
+
+if (dryRun) {
+  for (const { packageDir, files } of runnablePlan) {
+    const vitestCount = files.filter((f) => isVitestStyle(packageDir, f)).length;
+    console.log(
+      `[test] 将执行 ${packageDir}: ${files.length} 个测试文件（node:test ${files.length - vitestCount} / vitest ${vitestCount}）`,
+    );
   }
-  console.log(`[test] ${packageDir}: ${files.length} 个测试文件`);
+  console.log(
+    `[test] 共 ${runnablePlan.length} 个包 / ${totalPlannedFiles} 个测试文件（--dry-run，未执行）`,
+  );
+  process.exit(0);
+}
+
+let completedPackages = 0;
+let completedFiles = 0;
+
+for (const { packageDir, files } of runnablePlan) {
+  const packageStartedAt = Date.now();
+  const nodeTestFiles = files.filter((f) => !isVitestStyle(packageDir, f));
+  const vitestFiles = files.filter((f) => isVitestStyle(packageDir, f));
+  console.log(
+    `[test] ${packageDir}: ${files.length} 个测试文件（node:test ${nodeTestFiles.length} / vitest ${vitestFiles.length}）`,
+  );
+  let failedNodePackages = false;
+
+  // node:test 风格：维持原执行路径。
   // cwd 必须是包目录：ui 的 @/* 别名依赖 tsconfig paths，node 直跑不认。
-  const nodeArgs = ["--import", "tsx"];
-  if (needsZcodeSourceResolver(packageDir)) {
-    // 排在 tsx 之后：本钩子只做 specifier→源码路径，转译仍由 tsx 承担。
-    nodeArgs.push("--import", ZCODE_SOURCE_RESOLVER_URL);
+  if (nodeTestFiles.length > 0) {
+    const nodeArgs = ["--import", "tsx"];
+    if (needsZcodeSourceResolver(packageDir)) {
+      // 排在 tsx 之后：本钩子只做 specifier→源码路径，转译仍由 tsx 承担。
+      nodeArgs.push("--import", ZCODE_SOURCE_RESOLVER_URL);
+    }
+    nodeArgs.push("--test", ...nodeTestFiles);
+    const result = spawnSync(process.execPath, nodeArgs, {
+      cwd: join(repoRoot, packageDir),
+      stdio: "inherit",
+    });
+    if (result.status !== 0) {
+      failedPackages += 1;
+      failedNodePackages = true;
+    }
   }
-  nodeArgs.push("--test", ...files);
-  const result = spawnSync(process.execPath, nodeArgs, {
-    cwd: join(repoRoot, packageDir),
-    stdio: "inherit",
-  });
-  if (result.status !== 0) {
+
+  // vitest 风格：必须从仓库根跑——根 vitest.config.ts 注入构建期 define
+  // （env.test.ts 的端点断言依赖）并声明 include/exclude 项目分区，包内跑两样都缺。
+  //
+  // 必须分批：Windows 的 CreateProcess 命令行上限是 32,767 字符，ui 的 1,100 个
+  // vitest 文件拼成单次参数已超 41K（实测 spawnSync 返回 ENAMETOOLONG，status=null、
+  // 零输出——整包被静默计为失败，看起来像 vitest 崩溃）。分批阈留足余量给 node
+  // 与 vitest 自身参数；按路径长度累加而不是固定文件数，避免长路径文件再次越界。
+  let vitestFailed = false;
+  for (const batch of batchByArgLength(
+    vitestFiles.map((f) => join(packageDir, f)),
+    MAX_SPAWN_ARG_CHARS,
+  )) {
+    const result = spawnSync(
+      process.execPath,
+      ["node_modules/vitest/vitest.mjs", "run", ...batch],
+      { cwd: repoRoot, stdio: "inherit", shell: false },
+    );
+    // status=null 且 error 存在（如 ENAMETOOLONG/ENOMEM）不能当作成功：
+    // 子进程根本没跑起来，静默放过等于漏跑整批。
+    if (result.status !== 0) {
+      vitestFailed = true;
+      if (result.error) {
+        console.error(
+          `[test] ${packageDir}: vitest 批次启动失败（${batch.length} 个文件）: ${result.error.code ?? result.error.message}`,
+        );
+      }
+    }
+  }
+  if (vitestFailed) {
     failedPackages += 1;
   }
   totalTests += files.length;
+  // 包级进度行：等待方（后台日志 tail / 等待中的模型）据此播报进度，
+  // 替代盲等。失败也计入进度——进度反映"跑完了多少"，不是"过了多少"。
+  completedPackages += 1;
+  completedFiles += files.length;
+  const elapsedS = ((Date.now() - packageStartedAt) / 1000).toFixed(1);
+  const packageFailed = (nodeTestFiles.length > 0 && failedNodePackages > 0) || vitestFailed;
+  console.log(
+    `[test] ${packageFailed ? "✗" : "✓"} ${packageDir} 完成：${files.length} 文件 ${elapsedS}s ｜ 进度 ${completedPackages}/${runnablePlan.length} 包 · ${completedFiles}/${totalPlannedFiles} 文件`,
+  );
+}
+
+/**
+ * 按拼接后的参数总长切批，保证每批都低于平台命令行上限。
+ *
+ * 单个路径本身超限时不切割该文件（无法表达），保持原样交给 spawn 报错——
+ * 静默丢弃一个测试文件比整批失败更难发现。
+ */
+function batchByArgLength(args, maxChars) {
+  const batches = [];
+  let current = [];
+  let currentChars = 0;
+  for (const arg of args) {
+    // +1 给分隔空格；Windows 下引号包装会再加 2 字符，阈值已留余量。
+    const cost = arg.length + 1;
+    if (current.length > 0 && currentChars + cost > maxChars) {
+      batches.push(current);
+      current = [];
+      currentChars = 0;
+    }
+    current.push(arg);
+    currentChars += cost;
+  }
+  if (current.length > 0) batches.push(current);
+  return batches;
 }
 
 console.log(`[test] 共 ${totalTests} 个测试文件，${failedPackages} 个包失败`);

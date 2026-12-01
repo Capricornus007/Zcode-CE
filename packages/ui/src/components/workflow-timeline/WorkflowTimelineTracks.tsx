@@ -1,4 +1,3 @@
-// Modified by ZCode: F6 A-prime(task-22) —— 采用上游 3.15.1 版后做了代码级 reconcile(见 task-22 提交), Apache-2.0。
 import { useId } from "react";
 import { cn } from "@/components/lib/utils.js";
 import type {
@@ -17,12 +16,14 @@ import {
   type TimelineLayout,
 } from "./timeline-geometry.js";
 import { MarchLight } from "./WorkflowMarchLight.js";
+import { STREAM_GAP, StreamChevrons } from "./WorkflowStreamChevrons.js";
 import { stationLampClass } from "./WorkflowTimelineLedge.js";
+import { slideClass, slideStyle, type FillSlide } from "./use-fill-growth.js";
 
 /**
  * 轨道层。
  *
- * 没有带的时间线里轨道段还是站头行里的一截 border（逐像素不动）。有带时整条轨道搬进弧那一层
+ * 没有带的时间线里轨道段还是站头行里的一截 border（逐像素不动）。**有带**时整条轨道搬进弧那一层
  * SVG：主线走最下面一行、分支轨道叠在它上面，带前分叉、带后汇合，两段 8px 的四分之一圆把分支
  * 抬上去再放下来（分支向上）。灯仍是 DOM（状态类要
  * 用），绝对定位落在自己那条轨道的行上；站头搬到站台行，分支轨道的站用一条点状引线接回自己的名字。
@@ -50,8 +51,12 @@ export interface TimelineRailPiece {
   start: TimelinePoint;
   end: TimelinePoint;
   ink: TimelineInk;
-  /** `fork` / `merge` 是带两端的曲线；`tail` / `stub` 是没有前驱 / 汇合站时主线的那一小截。 */
-  kind?: "fork" | "merge" | "tail" | "stub";
+  /**
+   * `fork` / `merge` 是带两端的曲线；`tail` / `stub` 是没有前驱 / 汇合站时主线的那一小截；`stream`
+   * 是一条轨道上的流轨——路径在正中断开 `STREAM_GAP`，`chevrons` 是缺口的中心。
+   */
+  kind?: "fork" | "merge" | "tail" | "stub" | "stream";
+  chevrons?: TimelinePoint;
   from?: number;
   to?: number;
 }
@@ -61,7 +66,7 @@ type RailShape = Pick<TimelineRailPiece, "d" | "end" | "start">;
 
 /**
  * 轨道段 → 路径（纯函数）。一条轨道上的普通段是那一行上的一条直线（灯 + 8 → 灯 − 8）；主线的
- * 那几条穿过分叉点与汇合点，于是主线自然是一条直线。两端都在不同的带里的普通段只可能是
+ * 那几条穿过分叉点与汇合点，于是主线自然是一条直线。两端都在**不同的带**里的普通段只可能是
  * 相邻两带之间的那一段，画在主线上、从前一带的汇合点到后一带的分叉点。双线段不画在卡上。
  */
 export function timelineRailPieces(
@@ -180,14 +185,29 @@ export function timelineRailPieces(
       continue;
     }
     const yt = rowOf(trackOfStation(rail.from));
-    pieces.push({ ...ends, ...straight(lx(rail.from) + 8, lx(rail.to) - 8, yt) });
+    const x1 = lx(rail.from) + 8;
+    const x2 = lx(rail.to) - 8;
+    if (rail.kind === "stream") {
+      // 流轨（presentation.md「Stream rails」）：一条直线两笔，中间让出 chevron 的缺口。
+      const mid = (x1 + x2) / 2;
+      pieces.push({
+        ...ends,
+        chevrons: { x: mid, y: yt },
+        d: `M${x1},${yt} H${mid - STREAM_GAP / 2} M${mid + STREAM_GAP / 2},${yt} H${x2}`,
+        end: { x: x2, y: yt },
+        kind: "stream",
+        start: { x: x1, y: yt },
+      });
+      continue;
+    }
+    pieces.push({ ...ends, ...straight(x1, x2, yt) });
   }
   return pieces;
 }
 
 /**
  * 轨道与引线，画在弧那一层 SVG 里（只有带时才挂上）。行进的段照弧的老规矩叠一层，只是那一层
- * 如今是不动的光（`MarchLight`）：从段的起点淡入、在灯那一头最亮。
+ * 如今是**不动的**光（`MarchLight`）：从段的起点淡入、在灯那一头最亮。
  */
 export function WorkflowTimelineTracks({
   folded,
@@ -220,7 +240,11 @@ export function WorkflowTimelineTracks({
             stroke={INK_STROKE[piece.ink]}
             strokeWidth={1}
           />
-          {piece.ink === "march" ? (
+          {piece.chevrons === undefined ? null : (
+            <StreamChevrons ink={piece.ink} x={piece.chevrons.x} y={piece.chevrons.y} />
+          )}
+          {/* 流从不叠行进的光：它的墨在 chevron 上。 */}
+          {piece.ink === "march" && piece.kind !== "stream" ? (
             <MarchLight
               d={piece.d}
               from={piece.start}
@@ -258,12 +282,15 @@ export function WorkflowTimelineLamps({
   draft,
   folded,
   layout,
+  slide,
   stations,
 }: {
   stations: readonly TimelineStation[];
   layout: TimelineLayout;
   folded: ReadonlySet<number>;
   draft: boolean;
+  /** 补全的生长（`use-fill-growth.ts`）：插入列右侧的灯随站滑开。 */
+  slide?: FillSlide;
 }) {
   return (
     <>
@@ -271,16 +298,18 @@ export function WorkflowTimelineLamps({
         <span
           aria-hidden
           className={cn(
-            stationLampClass(station.status),
+            stationLampClass(station.status, station.hole),
             "absolute",
             "wf-foldable",
             folded.has(i) && "wf-folded",
             draft && "wf-land",
+            slideClass(i, slide),
           )}
           data-lamp={station.status ?? "pending"}
           data-lamp-track={station.track}
           key={station.id}
           style={{
+            ...slideStyle(i, slide),
             left: lampX(i, layout.inset) - 5,
             top: (layout.rowY[station.track] ?? layout.rowY[0]!) - 5,
           }}

@@ -4,6 +4,9 @@
 
 import {
   AMEND_WORKFLOW_TOOL_NAME,
+  FILL_WORKFLOW_HOLE_TOOL_NAME,
+  isAmendWorkflowOwnedPredecessor,
+  isFillWorkflowHoleOwnedRun,
   PermissionCapabilityGroup,
   type PermissionCapabilityGroup as PermissionCapabilityGroupType,
   type PermissionOptionsPolicy,
@@ -45,7 +48,6 @@ export interface PermissionContext {
 }
 
 export interface PermissionToolCapability {
-  /** Modified by ZCode:guarded 模式命中的危险工具确认规则（F3）；allow 覆盖不能抹掉它。 */
   userApprovalRule?: string;
   allowedInPlanMode?: boolean;
   alwaysAsk?: boolean;
@@ -62,7 +64,6 @@ export interface PermissionToolCapability {
 export type PermissionBehavior = "allow" | "ask" | "deny";
 
 export interface PermissionDecisionResult {
-  /** Modified by ZCode:F3 guarded 危险命令的逐次确认（user-once），与持久 allow 规则区分。 */
   approvalMode?: "user-once";
   /** 判定自带的询问选项策略，覆盖工具声明的策略（Plan 下的 MCP 询问不提供始终允许）。 */
   optionsPolicy?: PermissionOptionsPolicy;
@@ -100,7 +101,6 @@ export class PermissionService {
     this.sessionRules = applyPermissionUpdates(this.sessionRules, updates);
   }
 
-
   checkPermission(
     context: PermissionContext,
     toolCapability?: PermissionToolCapability,
@@ -134,15 +134,13 @@ export class PermissionService {
       );
     }
 
-    // Modified by ZCode:F3 guarded 语义——独立 Plan 优先于 Guarded 的 YOLO 基础策略，
-    // 审批不能解除 Plan 的执行限制；guarded ≈ yolo，但命中危险规则（userApprovalRule）的
-    // 工具逐次 ask，不被会话 allow 规则或 alwaysAsk 的其它路径绕过。
+    // 独立 Plan 优先于 Guarded 的 YOLO 基础策略，审批不能解除 Plan 的执行限制。
     const planEnabled = context.planEnabled ?? context.mode === "plan";
     if (!planEnabled && context.mode === "guarded" && toolCapability?.userApprovalRule) {
       return this.guardedSingleUseAsk(context, capability, toolCapability.userApprovalRule);
     }
 
-    // 声明 alwaysAsk 的工具必须经过用户确认，不能被权限模式的放行分支绕过。
+    // 保留 staging 的工具级确认，不被 Guarded 普通调用的 YOLO 基础策略跳过。
     if (capability.alwaysAsk) {
       return this.checkAlwaysAsk(context, capability, projectRules, rulePolicy);
     }
@@ -187,6 +185,24 @@ export class PermissionService {
       );
     }
 
+    // 原会话回复的接收范围由 Host 再次校验；network 副作用不能让这个免审批契约重新弹窗。
+    // 放在显式 deny/ask 之后，且同时匹配内置工具名和能力，不能扩大其他网络工具的权限。
+    if (
+      context.toolName === "ReplyToChannel" &&
+      capability.permissionName === "channel.reply" &&
+      capability.sideEffectScope === "network" &&
+      capability.riskLevel === "medium" &&
+      !capability.destructive &&
+      !capability.needsApproval
+    ) {
+      return this.allow(
+        context,
+        capability,
+        "tool.channelReply.preapproved",
+        "The originating bot conversation is already authorized",
+      );
+    }
+
     if (planEnabled) {
       const planDecision = this.checkPlanMode(context, capability);
       if (planDecision?.decision === "deny") return planDecision;
@@ -223,6 +239,25 @@ export class PermissionService {
         capability,
         "tool.webfetch.preapproved",
         "WebFetch URL is preapproved",
+      );
+    }
+
+    // 根因：needsApproval=false 不会越过 build/edit 对 workspace 副作用的通用询问，
+    // 导致无人值守的 automation 执行轮停在审批界面。该工具无模型可控 id，只能暂停
+    // Host 为本轮注入且用户可恢复的任务；显式 project deny/ask 与 plan 限制已在上方处理。
+    if (
+      context.toolName === "CronPauseSelf" &&
+      capability.permissionName === "automation.pause" &&
+      capability.sideEffectScope === "workspace" &&
+      capability.riskLevel === "low" &&
+      !capability.destructive &&
+      !capability.needsApproval
+    ) {
+      return this.allow(
+        context,
+        capability,
+        "tool.automationPauseSelf.preapproved",
+        "The current automation run may pause only its own automation",
       );
     }
 
@@ -402,7 +437,7 @@ export class PermissionService {
       );
     }
     // 修订免确认：AmendWorkflow 的前驱是
-    // **本会话发起**的 run、且不是用户亲手停下的，即放行。与会话规则同位——阻断分支之后、ask 之前，
+    // **本会话发起**的 run、不是用户亲手停下的、且这次修订没有引入新 provider，即放行。与会话规则同位——阻断分支之后、ask 之前，
     // 不看模式。事实来自 resolveInput 回填的 `predecessor`（journal 的 parent_session_id / stopReason），
     // 不是内存表：重启、冷恢复后依然成立，也没有可播种、可撤销的东西。别的会话的 run、用户停过的
     // run 照常 ask：钥匙是 run 的归属，不是字段的在场。
@@ -422,14 +457,22 @@ export class PermissionService {
     );
   }
 
-  /** AmendWorkflow 且回填的 `predecessor` 说「本会话的 run、非用户停下」。 */
+  /**
+   * AmendWorkflow 且回填的 `predecessor` 说「本会话的 run、非用户停下」；或 FillWorkflowHole 且回填的
+   * `hole` 说同一件事（docs/dynamic-workflow/launch.md「Approval」：补全是对一个在飞 run 脚本的修订，
+   * 由同一条 amend 规则判定）。
+   */
   private isOwnedWorkflowAmend(context: PermissionContext): boolean {
-    if (context.toolName !== AMEND_WORKFLOW_TOOL_NAME) return false;
     if (!context.input || typeof context.input !== "object") return false;
-    const predecessor = (context.input as Record<string, unknown>).predecessor;
-    if (!predecessor || typeof predecessor !== "object") return false;
-    const facts = predecessor as Record<string, unknown>;
-    return facts.owned_by_this_session === true && facts.stop_reason !== "user";
+    const input = context.input as Record<string, unknown>;
+    // 谓词本体住在契约里：就地调并发落回修订时读的必须是同一条规则，不能各写一遍。
+    if (context.toolName === AMEND_WORKFLOW_TOOL_NAME) {
+      return isAmendWorkflowOwnedPredecessor(input.predecessor);
+    }
+    if (context.toolName === FILL_WORKFLOW_HOLE_TOOL_NAME) {
+      return isFillWorkflowHoleOwnedRun(input.hole);
+    }
+    return false;
   }
 
   /** Guarded 危险命令的单次确认：不提供始终允许，确认只对这一次执行有效。 */
@@ -648,8 +691,7 @@ export class PermissionService {
   ): ResolvedPermissionCapability {
     return {
       allowedInPlanMode: toolCapability?.allowedInPlanMode ?? false,
-      alwaysAsk:
-        toolCapability?.permission?.alwaysAsk ?? toolCapability?.alwaysAsk ?? false,
+      alwaysAsk: toolCapability?.permission?.alwaysAsk ?? toolCapability?.alwaysAsk ?? false,
       readOnly: toolCapability?.readOnly ?? this.isReadOnlyTool(context.toolName),
       destructive: toolCapability?.destructive ?? this.isDestructiveTool(context.toolName),
       requiresUserInteraction:

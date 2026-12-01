@@ -16,7 +16,8 @@ export const WORKSPACE_HOOK_SCHEMA_FIELDS = {
     "PostToolUseFailure",
     "Stop",
   ],
-  process: ["type", "command", "enabled", "args", "timeoutMs", "statusMessage"],
+  // onError 进声明摘要（shared/workspace-hook-digest.ts），改了要重新信任。
+  process: ["type", "command", "enabled", "args", "timeoutMs", "statusMessage", "onError"],
   command: [
     "type",
     "command",
@@ -26,6 +27,7 @@ export const WORKSPACE_HOOK_SCHEMA_FIELDS = {
     "timeout",
     "timeoutMs",
     "statusMessage",
+    "onError",
   ],
 } as const;
 

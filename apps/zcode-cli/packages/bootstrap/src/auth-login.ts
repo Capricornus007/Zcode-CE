@@ -1,3 +1,30 @@
+export { hasConfiguredStandaloneCodingPlan, logoutZCodeCli } from "./auth-login-persistence.js";
+import {
+  persistStandaloneCodingPlanConnection,
+  type StandaloneCodingPlanPersistenceResult,
+} from "./auth-login-persistence.js";
+export { ZCodeCliLoginError } from "./auth-login-contract.js";
+export type {
+  CodingPlanProviderId,
+  LoginZCodeCliOptions,
+  LoginZCodeCliResult,
+  LoginBigmodelCodingPlanOptions,
+  LoginBigmodelCodingPlanResult,
+  ConfigureCodingPlanApiKeyOptions,
+  ConfigureCodingPlanApiKeyResult,
+  LogoutZCodeCliOptions,
+  LogoutZCodeCliResult,
+} from "./auth-login-contract.js";
+import {
+  ZCodeCliLoginError,
+  type CodingPlanProviderId,
+  type LoginZCodeCliOptions,
+  type LoginZCodeCliResult,
+  type LoginBigmodelCodingPlanOptions,
+  type LoginBigmodelCodingPlanResult,
+  type ConfigureCodingPlanApiKeyOptions,
+  type ConfigureCodingPlanApiKeyResult,
+} from "./auth-login-contract.js";
 import {
   createCodingPlanApiKeyResolver,
   createSharedZCodeCredentialStore,
@@ -7,9 +34,6 @@ import {
   type BrowserOpenResult,
   type SharedZCodeCredentialStore,
   type CliOAuthClient,
-  type CliOAuthInitData,
-  type CliOAuthPollData,
-  type CliOAuthUser,
 } from "@zcode/adapters";
 import { createConfig } from "@zcode/adapters/config";
 import { createNodeHttpClientAdapter } from "@zcode/adapters/http";
@@ -40,6 +64,8 @@ import {
 import { throwIfAborted, waitWithAbort } from "./auth-login-abort.js";
 import { ZCodeCliLoginError } from "./auth-login-error.js";
 import { setTimeout as delay } from "node:timers/promises";
+import { createStandaloneAccountIdentityFromSecret } from "./app/standalone-account-provider-runtime.js";
+import { throwIfAborted, waitWithAbort } from "./auth-login-abort.js";
 import { pollUntilReady } from "./auth-login-polling.js";
 
 // 错误类型单独成模块（账号组自愈也要构造它），对外仍从本入口导出。
@@ -162,8 +188,8 @@ export async function loginZCodeCli(
           ? timeoutError()
           : new ZCodeCliLoginError(code, "Authorization failed. Please retry login."),
     });
-    const apiKey = await waitWithAbort(
-      resolveCodingPlanApiKey({
+    const material = await waitWithAbort(
+      resolveCodingPlanMaterial({
         accessToken: readyData.accessToken,
         env,
         httpClient: options.httpClient,
@@ -173,8 +199,16 @@ export async function loginZCodeCli(
       }),
       signal,
     );
-    // A cancelled/expired attempt must not persist a late ready response or API key.
+    // 已取消或已超时的登录不能把迟到的 ready 响应写入凭据。
     throwIfAborted(signal);
+    // Z.ai 以账号用户 ID 作为连接身份；BigModel 的项目令牌按组织与项目签发，
+    // 连接身份沿用组织与项目的稳定摘要，与运行时的令牌缓存范围一致。
+    const accountIdentity =
+      providerId === "zai"
+        ? readyData.user.user_id
+        : createStandaloneAccountIdentityFromSecret(
+            JSON.stringify([material.organizationId, material.projectId]),
+          );
     try {
       const committed = await commitLoginSessionChange(credentialStore, loginSnapshot, {
         providerId,
@@ -201,8 +235,8 @@ export async function loginZCodeCli(
     let configPatch: StandaloneCodingPlanPersistenceResult;
     try {
       configPatch = await persistStandaloneCodingPlanConnection({
-        accountIdentity: readyData.user.user_id,
-        apiKey,
+        accountIdentity,
+        authSource: "oauth",
         credentialStore,
         env,
         personalProviderConfigPath: options.personalProviderConfigPath,
@@ -375,20 +409,20 @@ function createDefaultHttpClient(env: EnvRecord) {
   });
 }
 
-async function resolveCodingPlanApiKey(input: {
+async function resolveCodingPlanMaterial(input: {
   accessToken: string;
   env: EnvRecord;
   httpClient?: Parameters<typeof createCodingPlanApiKeyResolver>[0]["httpClient"];
   family: CodingPlanProviderId;
-  resolver?: ReturnType<typeof createCodingPlanApiKeyResolver>;
   signal?: AbortSignal;
-}): Promise<string> {
+  resolver?: ReturnType<typeof createCodingPlanApiKeyResolver>;
+}) {
   const resolver =
     input.resolver ??
     createCodingPlanApiKeyResolver({
       httpClient: input.httpClient ?? createDefaultHttpClient(input.env),
     });
-  return resolver.resolve(
+  return resolver.resolveMaterial(
     {
       accessToken: input.accessToken,
       family: input.family,

@@ -1,4 +1,3 @@
-// Modified by ZCode: ported from zai-org/ZCode v3.15.1 (aac47556, Apache-2.0) for CE 3.15.1-ce.1.
 import { optionTable, parseOptions, WRAPPER_SCAN } from "./options.js";
 import { commandBasename, type CommandWord } from "./word.js";
 

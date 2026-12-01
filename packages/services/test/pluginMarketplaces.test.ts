@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  CLAUDE_PLUGINS_OFFICIAL_MARKETPLACE_ID,
+  CLAUDE_OFFICIAL_PLUGIN_MARKETPLACE_ID,
   DEFAULT_ENABLED_OFFICIAL_PLUGIN_IDS,
   DEFAULT_PLUGIN_MARKETPLACES,
   PUBLIC_STORE_MARKETPLACE_IDS,
@@ -18,19 +18,19 @@ test("默认市场包含官方市场与社区目录两个条目", () => {
   const ids = DEFAULT_PLUGIN_MARKETPLACES.map((marketplace) => marketplace.id);
   assert.deepEqual(ids, [
     ZCODE_OFFICIAL_PLUGIN_MARKETPLACE_ID,
-    CLAUDE_PLUGINS_OFFICIAL_MARKETPLACE_ID,
+    CLAUDE_OFFICIAL_PLUGIN_MARKETPLACE_ID,
   ]);
 });
 
 test("社区目录指向 anthropics/claude-plugins-official", () => {
   const community = DEFAULT_PLUGIN_MARKETPLACES.find(
-    (marketplace) => marketplace.id === CLAUDE_PLUGINS_OFFICIAL_MARKETPLACE_ID,
+    (marketplace) => marketplace.id === CLAUDE_OFFICIAL_PLUGIN_MARKETPLACE_ID,
   );
   assert.ok(community, "社区目录必须存在");
   // source 用 owner/repo 简写形式，与官方发行版一致。
   assert.equal(community.source, "anthropics/claude-plugins-official");
   // name 必须等于 canonical id，否则市场 manifest 校验会失配。
-  assert.equal(community.name, CLAUDE_PLUGINS_OFFICIAL_MARKETPLACE_ID);
+  assert.equal(community.name, CLAUDE_OFFICIAL_PLUGIN_MARKETPLACE_ID);
 });
 
 test("公开商店分段只含官方市场，社区目录不进该分段", () => {
@@ -38,11 +38,12 @@ test("公开商店分段只含官方市场，社区目录不进该分段", () =>
   // 因此它不会被当成 ZCode 自己的市场展示。
   assert.deepEqual([...PUBLIC_STORE_MARKETPLACE_IDS], [ZCODE_OFFICIAL_PLUGIN_MARKETPLACE_ID]);
   assert.equal(isPublicStoreMarketplaceId(ZCODE_OFFICIAL_PLUGIN_MARKETPLACE_ID), true);
-  assert.equal(isPublicStoreMarketplaceId(CLAUDE_PLUGINS_OFFICIAL_MARKETPLACE_ID), false);
+  assert.equal(isPublicStoreMarketplaceId(CLAUDE_OFFICIAL_PLUGIN_MARKETPLACE_ID), false);
 });
 
 test("默认启用集合与官方发行版逐项一致", () => {
-  // 这 10 项必须与官方发行版的集合完全相同；其中 1 项在本仓库没有实体
+  // 这 11 项必须与官方发行版的集合完全相同（visualize 随 UI 插件合入后官方已标
+  // defaultEnabled，见 shared/plugin-marketplaces.ts 的注释）；其中 1 项在本仓库没有实体
   // （image-search：能力在官方服务端且需官方账号鉴权），属于无效条目而非错误 ——
   // 判定链在没有 candidate 时不会执行。删除它会让后续同步上游时产生冲突。
   // 口径与 packages/shared/src/plugin-marketplaces.ts 的 doc comment 一致。
@@ -59,6 +60,7 @@ test("默认启用集合与官方发行版逐项一致", () => {
       "presentations@zcode-plugins-official",
       "skill-creator@zcode-plugins-official",
       "spreadsheets@zcode-plugins-official",
+      "visualize@zcode-plugins-official",
       "zcode-guide@zcode-plugins-official",
     ].sort(),
   );

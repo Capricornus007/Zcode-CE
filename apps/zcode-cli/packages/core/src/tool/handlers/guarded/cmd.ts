@@ -1,4 +1,3 @@
-// Modified by ZCode: ported from zai-org/ZCode v3.15.1 (aac47556, Apache-2.0) for CE 3.15.1-ce.1.
 import type { CommandWord } from "./word.js";
 
 const CMD_DELETE_BUILTIN = /^(?:rd|rmdir|del|erase)$/i;

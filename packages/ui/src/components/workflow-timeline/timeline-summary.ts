@@ -1,5 +1,4 @@
-// Modified by ZCode: F6 A-prime(task-22) —— 采用上游 3.15.1 版后做了代码级 reconcile(见 task-22 提交), Apache-2.0。
-import type { WorkflowRunState } from "@zcode/shared/zcode-protocol-v4";
+import { workflowRunStepCounts, type WorkflowRunState } from "@zcode/shared/zcode-protocol-v4";
 import type { WorkflowCausalityGraphData } from "@/components/workflow-graph/types.js";
 import { workflowSubagentModelCardLabel } from "./subagent-model-label.js";
 import type { WorkflowTimelineModel } from "./timeline-model.js";
@@ -43,15 +42,6 @@ export function timelineRounds(model: WorkflowTimelineModel): number {
   return rounds;
 }
 
-export function workflowRunStepCounts(run: WorkflowRunState): {
-  settled: number;
-  observed: number;
-} {
-  let settled = 0;
-  for (const node of run.nodes) if (node.phase === "settled") settled += 1;
-  return { observed: run.nodes.length, settled };
-}
-
 function count(format: FormatMessage, one: string, many: string, value: number): string {
   return format({ id: value === 1 ? one : many }, { count: value.toLocaleString() });
 }
@@ -66,12 +56,19 @@ export function workflowPhasesDetail(
   graph: WorkflowCausalityGraphData | undefined,
 ): string {
   const counts = timelineCounts(model, graph);
-  return count(
+  // 还开着的留白不算阶段（docs/dynamic-workflow/presentation.md「Holes on the timeline」）：「2 个阶段 · 2 处留白」。
+  const holes = model.stations.filter(
+    (station) => station.hole !== undefined && station.hole.state !== "filled",
+  ).length;
+  const phases = count(
     format,
     "chat.toolCall.workflow.card.phase",
     "chat.toolCall.workflow.card.phases",
-    counts.phases,
+    counts.phases - holes,
   );
+  return holes === 0
+    ? phases
+    : `${phases} · ${count(format, "chat.toolCall.workflow.card.hole", "chat.toolCall.workflow.card.holes", holes)}`;
 }
 
 /** 子代理那一段：跑着时数工作中的，结束后数总数（投影与静态图取大）。 */
@@ -99,7 +96,7 @@ function agentsPart(
 }
 
 /**
- * 卡片表头右侧的细节：只说阶段数与子代理数（卡上不要出现「步」，只留
+ * 卡片表头右侧的细节：**只说阶段数与子代理数**（卡上不要出现「步」，只留
  * 阶段与子代理）。编写中 / 待确认按静态图数；联接到 run 后阶段数不变、子代理改成
  * 「n 个工作中」（跑着）或总数（结束）。步数、token、轮次、产物数都不再上表头——它们留在
  * run 详情页的摘要行（`workflowSummaryParts`）。
@@ -151,7 +148,7 @@ export function workflowCardDetail(
 /**
  * run 详情页摘要行的各段：`1 agent working · 4/7 steps · 42,118 tokens · round 2`；终态换成
  * `3 agents · 11/11 steps · … · 3 rounds · 2 artifacts`。返回值只是字符串，间隔符由渲染方画。
- * 末段数的是产物（脚本经 `artifact.*` 交付给用户的产出），不是 `report` 条目：Results 区已
+ * 末段数的是**产物**（脚本经 `artifact.*` 交付给用户的产出），不是 `report` 条目：Results 区已
  * 撤走，「results」在屏幕上再没有落点。
  * 聊天里的卡片（工具卡页脚、轮尾摘要）不再用它——卡上只说阶段与子代理
  * （`workflowHeaderDetail`）；这一行只剩详情页在读。
@@ -163,7 +160,7 @@ export function workflowSummaryParts(
   options: {
     tokens?: boolean;
     /**
-     * 子代理模型名（已解析，见 subagent-model-label.ts）：在场时是摘要行的第一段——
+     * 子代理模型名（已解析，见 subagent-model-label.ts）：在场时是摘要行的**第一段**——
      * 这一行本来就是「这条 run 的几个数」，模型是它的第一个词。状态头因此不再摆模型芯片。
      */
     subagentModelName?: string;
@@ -200,10 +197,9 @@ export function workflowSummaryParts(
       ),
     );
   }
-  const { observed, settled } = workflowRunStepCounts(run);
-  parts.push(
-    format({ id: "chat.toolCall.workflow.card.steps" }, { done: settled, total: observed }),
-  );
+  // 步数走 @zcode/shared 的唯一实现：表内 + 表外（撞界后没进表的实例仍算步数）。
+  const { settled, total } = workflowRunStepCounts(run);
+  parts.push(format({ id: "chat.toolCall.workflow.card.steps" }, { done: settled, total }));
   if (options.tokens !== false) {
     parts.push(
       format(

@@ -1,4 +1,3 @@
-// Modified by ZCode: 搬自上游 zai-org/ZCode aac47556 (Apache-2.0);插件 UI 沙箱(F5),与上游一致,仅随本仓 shared/构建入口路径调整。
 import { contextBridge, ipcRenderer } from "electron";
 import { InternalChannels, PlatformChannels } from "@zcode/shared";
 import type { PluginSandboxCaptureRequest } from "@zcode/shared/mcp-apps";
@@ -13,6 +12,13 @@ export function installPluginSandboxHostBridge(): void {
    */
   contextBridge.exposeInMainWorld("zcodePluginSandbox", {
     supportsRetainedMove,
+    setExecutionActive: (sandboxId: string, initId: number, active: boolean) =>
+      ipcRenderer.invoke(
+        PlatformChannels.PluginSandboxExecutionActive,
+        sandboxId,
+        initId,
+        active,
+      ) as Promise<void>,
     copyImage: (input: PluginSandboxCaptureRequest) =>
       ipcRenderer.invoke(PlatformChannels.PluginSandboxCopyImage, input) as Promise<void>,
     getOwnerWebContentsId: () =>

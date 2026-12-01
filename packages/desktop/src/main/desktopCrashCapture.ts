@@ -45,7 +45,7 @@ interface CrashArchiveCleanupResult {
   failedFiles: string[];
 }
 
-interface ArchivedCrashDumpRecord {
+export interface ArchivedCrashDumpRecord {
   dumpPath: string;
   archivedDumpPath: string;
   /** dump 里没有 V8 OOM 注解（例如 GPU / native 崩溃）时为 null。 */
@@ -61,7 +61,7 @@ function resolveCrashCapturePaths(): CrashCapturePaths {
   };
 }
 
-function resolveCrashReporterSourceDirs(
+export function resolveCrashReporterSourceDirs(
   stagingDir: string,
   platform: NodeJS.Platform = process.platform,
 ): string[] {
@@ -124,10 +124,8 @@ function pruneCrashDumpArchive(
   archiveDir: string,
   policy: CrashArchiveRetentionPolicy,
 ): CrashArchiveCleanupResult {
-  // 启动时必须先完成本地留档与清理，这里保持与既有归档一致的同步临界区，
-  // 避免异步 IO 打乱 appCrashCaptureBootstrap 内部的初始化顺序。
-  // （遥测移除（P1）前该顺序还要相对 appARMSBootstrap 成立——ARMS 会扫描并删除 live dump；
-  //  ARMS 已整体删除，这个跨模块约束不再存在。）
+  // 启动时必须先完成本地留档与清理，再让 ARMS 扫描并删除 live；这里保持与既有归档一致的
+  // 同步临界区，避免异步 IO 改变 appCrashCaptureBootstrap -> appARMSBootstrap 的先后顺序。
   const deletedFiles: string[] = [];
   const failedFiles: string[] = [];
   const dumps: Array<{ entry: string; path: string; mtimeMs: number; size: number }> = [];
@@ -177,8 +175,7 @@ function pruneCrashDumpArchive(
 
   while (keptCount > 1 && (keptCount > maxFiles || keptBytes > maxTotalBytes)) {
     const dump = dumps[keptCount - 1];
-    // keptCount 由 dumps.length 递减而来，下标一定落在数组内；这里只是让 noUncheckedIndexedAccess 下的类型收窄。
-    if (dump === undefined) break;
+    if (!dump) break;
     dumpsToDelete.push(dump);
     keptCount -= 1;
     keptBytes -= dump.size;
@@ -224,7 +221,7 @@ function pruneCrashDumpArchive(
   return { deletedFiles, failedFiles };
 }
 
-function archiveCrashDumps(
+export function archiveCrashDumps(
   paths: CrashCapturePaths,
   options?: {
     platform?: NodeJS.Platform;
@@ -390,7 +387,7 @@ export function initializeCrashCapture(
   return paths;
 }
 
-interface CrashEventMonitorHooks {
+export interface CrashEventMonitorHooks {
   onRenderProcessGone?: (
     webContents: WebContents,
     details: { reason: string; exitCode: number },
@@ -405,10 +402,10 @@ interface CrashEventMonitorHooks {
   onBrowserWindowCreated?: (win: BrowserWindow) => void;
 }
 
-function resolveProcessGoneLogLevel(reason: string): "info" | "warn" {
-  // Electron 也会为 clean-exit / killed 这类受控终止发送 gone 事件。
-  // 原始 gone 回调只记录生命周期事实，最终是否为 crash 交给稳定性分类；不能无条件打
-  // error，避免被日志采集当成异常统计。
+export function resolveProcessGoneLogLevel(reason: string): "info" | "warn" {
+  // Bug 原因：Electron 也会为 clean-exit / killed 这类受控终止发送 gone 事件。
+  // 原始 gone 回调只记录生命周期事实，最终是否为 crash 交给稳定性分类；旧实现无条件打
+  // error，随后被 ARMS console collector 当作异常，污染错误统计。
   return reason === "clean-exit" || reason === "killed" ? "info" : "warn";
 }
 

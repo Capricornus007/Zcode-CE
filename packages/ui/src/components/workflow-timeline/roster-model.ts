@@ -24,7 +24,7 @@ export type RosterCounts = Record<StepRunStatus, number>;
 
 /**
  * 表外的那些（`station.unlisted`）：归约在界上列不出来的子代理，没有药丸、没有脸、没有行。
- * 名册只数它们——一站的数字不能随着它的子代理离表而缩水。`settled` 是其中已知跑完的，
+ * 名册只**数**它们——一站的数字不能随着它的子代理离表而缩水。`settled` 是其中已知跑完的，
  * `failed ⊆ settled`；剩下的 `actors − settled` 还要跑。
  */
 export interface RosterUnlisted {
@@ -108,7 +108,7 @@ export function stationRoster(
   options: { pins: number; unlisted?: RosterUnlisted },
 ): StationRoster | undefined {
   const unlisted = options.unlisted ?? NO_UNLISTED;
-  // 阈值按表内 + 表外判：只剩四枚药丸、身后三百个已淘汰的站，仍然是一份名册——不然那一行
+  // 阈值按**表内 + 表外**判：只剩四枚药丸、身后三百个已淘汰的站，仍然是一份名册——不然那一行
   // 一消失，三百个子代理就在画面上不存在了。
   const total = pills.length + unlisted.actors;
   if (total <= ROSTER_THRESHOLD) return undefined;

@@ -7,9 +7,7 @@ import {
 import { createMcpToolDisplay } from "../../tool/executor/result-display.js";
 
 export function mcpToolPartMetadata(
-  presentation:
-    | { serverName: string; toolName: string; description?: string }
-    | undefined,
+  presentation: { serverName: string; toolName: string; description?: string } | undefined,
 ): CompletedToolPartMetadata | undefined {
   const display = createMcpToolDisplay(presentation);
   return display

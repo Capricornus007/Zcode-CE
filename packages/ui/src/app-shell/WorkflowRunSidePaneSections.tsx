@@ -5,9 +5,9 @@
 // 数据装配与交互接线，本文件承载纯展示分区。props 全是烹熟的视图值——不接触
 // 投影、lease 或命令通道。
 
-// Modified by ZCode: F6 A-prime(task-22) —— 采用上游 3.15.1 版后做了代码级 reconcile(见 task-22 提交), Apache-2.0。
 import { workflowRunStopReasonMessageId } from "@/components/workflow-graph/run-status-presentation.js";
 import { memo, type ReactNode } from "react";
+import type { WorkflowRunSaveSlots } from "@/project-workflow/WorkflowRunSaveControls.js";
 import {
   ArrowUpRightIcon,
   ListIcon,
@@ -20,14 +20,12 @@ import { Button } from "@/components/ui/button.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import type { workflowRunResultView } from "@/app-shell/workflowRunPanel.js";
-import { workflowRunConcurrencyView } from "@/app-shell/workflowRunThrottle.js";
+import { workflowRunConcurrencyChip } from "@/app-shell/workflowRunThrottle.js";
 import { WorkflowRunStatus } from "@/components/workflow-timeline/WorkflowCardChrome.js";
 import type { WorkflowRunSaveSlots } from "@/components/workflow-timeline/WorkflowRunSaveControls.js";
 import { useNowTicker } from "@/components/workflow-graph/use-now-ticker.js";
 
-function formatCount(value: number): string {
-  return value.toLocaleString();
-}
+const formatCount = (value: number): string => value.toLocaleString();
 
 /**
  * 摘要行的模型段：run 能配置时它也是一枚按钮（悬停下划线），打开同一个「配置」弹层、锚在它自己身上；
@@ -71,7 +69,7 @@ function SubagentModelSegment({
 /**
  * 状态头：第一行是名字与控件（Configure、
  * Resume、Stop），第二行是灯与状态词 + 并发芯片——三枚按钮挤在状态旁边太满，状态因此单独成行。
- * 其下是 lineage 行与与聊天卡页脚同文案的摘要行——同一个 run 在两个面上必须说同一句话。
+ * 其下是 lineage 行与与聊天卡页脚**同文案**的摘要行——同一个 run 在两个面上必须说同一句话。
  * 摘要行素材缺席（图不可得，建不出时间线）时退回既有的用量行。
  */
 export const WorkflowRunStatusHeader = memo(function WorkflowRunStatusHeader({
@@ -127,13 +125,13 @@ export const WorkflowRunStatusHeader = memo(function WorkflowRunStatusHeader({
   const saveVerb = saveSlots?.trailing ?? null;
   const cancelLabel = intl.formatMessage({ id: "chat.toolCall.workflow.run.cancel" });
   const resumeLabel = intl.formatMessage({ id: "chat.toolCall.workflow.run.resume" });
-  // 并发读数：只在实际并发
-  // （共享 cap 与本 run 自己的 limit 取小）被压到天花板之下时在场；冷却是一个 deadline，
+  // 并发芯片（docs/dynamic-workflow/concurrency.md「What the user sees」）：生效的界（共享 cap 与
+  // 本 run 的界取小）被压在界之下、或 run 有自己的界，且 run 能配置时在场；冷却是一个 deadline，
   // 所以有冷却时走秒针，让它自己过期。
   const cooldownActive = run?.concurrency?.cooldownMs !== undefined;
   const now = useNowTicker(cooldownActive);
-  const concurrency = workflowRunConcurrencyView(run?.concurrency, now);
-  // lineage 行（状态头）：修订出来的 run 说它改自谁，
+  const concurrency = workflowRunConcurrencyChip(run, now);
+  // lineage 行（docs/dynamic-workflow/presentation.md「The run pane」状态头）：修订出来的 run 说它改自谁，
   // 被替代的 run 指向后继。两者互斥不成立（一个修订 run 也可能再被替代），所以各自一行。
   const resumedFrom = run?.resumedFrom;
   const supersededBy = run?.supersededBy;
@@ -362,6 +360,9 @@ export const WorkflowRunStatusHeader = memo(function WorkflowRunStatusHeader({
           </span>
         </div>
       ) : null}
+      {/* 摘要行下的那一句「仅展示 n/m 步的详情」，与卡上同一份实现：脊柱列的是实例表留住的
+          那些，行里的数却已经把表外的算进来了——这一行说的正是这个差额。 */}
+      <WorkflowTruncatedNotice className="mt-1.5" run={run} testId="workflow-run-truncated" />
     </div>
   );
 });
@@ -440,8 +441,9 @@ export const WorkflowRunResultSections = memo(function WorkflowRunResultSections
             「run 已取消」「typed ask 结束时未提交结果」「节点数超过上限 100」。所以这里按
             正文排版而不是等宽代码块（DESIGN.md 把 font-mono 留给路径/命令/代码/标识符/
             终端数据）。保留 pre-wrap 是为了万一 message 带换行不被折叠掉。
-            这里给不出 `code`，面板上也不再有第二个落点：事件日志区已经撤走，结构化载荷
-            只留在 journal 里——它的读者是模型与 CLI，不是坐在这块面板前的人。
+            这里给不出 `code`，面板上也不再有第二个落点：事件日志区已经撤走（2026-09-04
+            用户指令，见 docs/dynamic-workflow/presentation.md），结构化载荷只留在 journal 里
+            ——它的读者是模型与 CLI，不是坐在这块面板前的人。
           */}
           <p
             className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words text-ui-base text-foreground"

@@ -1,15 +1,27 @@
-// Modified by ZCode: X5 file: 协议分流(open-external 在 URL 校验后转本地打开);自上游 zai-org/ZCode aac47556 (Apache-2.0) 行为对齐的 CE 适配。
-/* eslint-disable max-lines -- 远程连接、OAuth 回调和通知 IPC 共用窗口级上下文，集中注册避免跨文件状态漂移。 */
-import { app, BrowserWindow, ipcMain, shell } from "electron";
+import { normalizeRemoteConnectionError } from "@zcode/shared";
+/* eslint-disable max-lines -- 远程连接、OAuth 回调、遥测和通知 IPC 共用窗口级上下文，集中注册避免跨文件状态漂移。 */
+import { app, BrowserWindow, ipcMain, shell, type WebContents } from "electron";
+import armsRum from "@arms/rum-electron";
 import {
+  armsCustomEventPayloadSchema,
+  buildRemoteWorkspaceConnectResultTelemetry,
+  classifyRemoteUsageError,
   formatZodError,
+  hostRemoteWorkspaceConnectFailedResponseSchema,
   normalizeUnknownError,
   InternalChannels,
+  isPublicZCodeErrorCode,
   isTrustedCodingPlanWebviewOrigin,
-  resolveZaiBusinessBaseUrl,
   PlatformChannels,
   remoteTargetSchema,
+  rendererTelemetryEventPayloadSchema,
+  telemetryRendererContextSchema,
+  type ArmsRumEnv,
+  type BindRemoteWorkspaceSessionContextIpcResult,
   type RemoteTarget,
+  type WindowHostRemoteWorkspaceDescriptor,
+  type BindRemoteWorkspaceSessionContextResult,
+  type TelemetryEventPayload,
 } from "@zcode/shared";
 import { dispatchTaskNotification } from "./desktopNotifications.js";
 import {
@@ -18,10 +30,63 @@ import {
   parseOAuthStateRegistration,
   registerOAuthState,
 } from "./desktopOAuthDeepLink.js";
+import {
+  dispatchFinalArmsCustomEvent,
+  enableSharedFinalArmsCustomEventE2EController,
+} from "./desktopArmsCustomEvent.js";
+import {
+  configureRemoteUsageArmsTelemetry,
+  reportRemoteConnectResultToArms,
+  type RemoteConnectionStats,
+} from "./desktopRemoteUsageArmsTelemetry.js";
+import {
+  registerWebRemoteControlIpcHandlers,
+  type WebRemoteControlIpcManager,
+} from "./desktopWebRemoteControlIpc.js";
 import { openFileUrlInDefaultApp, openPathInDefaultApp } from "./desktopMainIpcHelpers.js";
 import type { ConfirmExecutableFileOpen } from "./file-open-apps/index.js";
 
-function isAllowedExternalOpenUrl(value: string): boolean {
+function isPublicRemoteReasonCode(code: string | undefined): code is string {
+  // Bug 原因：前缀 OR 形成第二份公开码真源，任何内部 source-server-* 字符串都会穿透
+  // Main 暴露给 Renderer。公开边界只消费 shared 登记表，新增码必须先进入统一合同。
+  return isPublicZCodeErrorCode(code);
+}
+
+function readRetryable(error: unknown): boolean | undefined {
+  if (!error || typeof error !== "object" || !("retryable" in error)) return undefined;
+  return typeof error.retryable === "boolean" ? error.retryable : undefined;
+}
+
+function toBindIpcFailure(error: unknown): BindRemoteWorkspaceSessionContextIpcResult {
+  const normalized = normalizeUnknownError(error);
+  const reasonCode = isPublicRemoteReasonCode(normalized.code) ? normalized.code : undefined;
+  const retryable = reasonCode ? readRetryable(error) : undefined;
+  return {
+    success: false,
+    error: normalized.message,
+    ...(reasonCode ? { reasonCode } : {}),
+    ...(retryable !== undefined ? { retryable } : {}),
+  };
+}
+
+/**
+ * Bug 原因：Error 的 message/stack 不可枚举，直接交给 logger 会序列化成 `{}`，现场日志只剩
+ * "detect failed: {}"，看不到 wsl.exe / docker 的退出码与输出。展开成普通对象再记录。
+ */
+function describeDiscoveryError(error: unknown): Record<string, unknown> {
+  const normalized = normalizeUnknownError(error);
+  const exitCode =
+    error && typeof error === "object" && "exitCode" in error ? error.exitCode : undefined;
+  return {
+    name: error instanceof Error ? error.name : undefined,
+    message: normalized.message,
+    code: normalized.code,
+    exitCode,
+    stack: error instanceof Error ? error.stack : undefined,
+  };
+}
+
+export function isAllowedExternalOpenUrl(value: string): boolean {
   try {
     const url = new URL(value);
     return url.protocol === "http:" || url.protocol === "https:" || url.protocol === "file:";
@@ -52,6 +117,8 @@ function parseOpenExternalRequest(payload: unknown): OpenExternalRequest | null 
   };
 }
 
+const CODING_PLAN_ZAI_PAYPAL_RELAY_HOSTS = new Set(["api.z.ai", "api.z.ai"]);
+
 function isPaypalHostname(hostname: string): boolean {
   return hostname === "paypal.com" || hostname.endsWith(".paypal.com");
 }
@@ -62,7 +129,7 @@ function isCodingPlanPaypalNavigationUrl(url: string): boolean {
     if (parsed.protocol !== "https:") return false;
     if (isPaypalHostname(parsed.hostname)) return true;
     return (
-      ["https://api.z.ai", resolveZaiBusinessBaseUrl()].includes(parsed.origin) &&
+      CODING_PLAN_ZAI_PAYPAL_RELAY_HOSTS.has(parsed.hostname) &&
       parsed.pathname.startsWith("/api/pay/paypal/")
     );
   } catch {
@@ -141,9 +208,17 @@ export function registerRemoteIpcHandlers(options: {
     win: BrowserWindow,
     target: RemoteTarget,
     requestId?: string,
-    context?: { workspacePath: string; workspaceIdentity?: string },
-    lifecycle?: { remoteUsageTelemetryEligible?: boolean },
+    context?: {
+      workspacePath?: string;
+      workspaceIdentity?: string;
+      confirmSourceServerInstall?: boolean;
+    },
+    lifecycle?: {
+      remoteUsageTelemetryEligible?: boolean;
+      onConnected?: (descriptor: WindowHostRemoteWorkspaceDescriptor) => void;
+    },
   ) => Promise<string>;
+  getRemoteConnectionStats: () => RemoteConnectionStats;
   disposeRemoteWorkspaceSession: (
     sessionId: string,
     reason: string,
@@ -156,29 +231,94 @@ export function registerRemoteIpcHandlers(options: {
   ) => void;
   bindRemoteWorkspaceSessionContext: (
     sessionId: string,
-    context: { workspacePath: string; workspaceIdentity?: string },
+    context: {
+      workspacePath: string;
+      workspaceIdentity?: string;
+      workspacePurpose?: import("@zcode/shared").WorkspacePurpose;
+    },
     expectedWebContentsId?: number,
-  ) => Promise<void>;
+  ) => Promise<BindRemoteWorkspaceSessionContextResult>;
   confirmRendererAttachmentReady: (
     webContentsId: number,
     payload: { sessionId: string; attachmentId: string },
   ) => void;
+  attachSourceSettings?: (sender: WebContents, sourceServerId: string) => { attachmentId: string };
   isDockerDaemonAvailable: () => Promise<boolean>;
   listAvailableWSLDistros: () => Promise<unknown[]>;
   listAvailableDockerContainers: () => Promise<unknown[]>;
   listSSHConfigAliases: () => Promise<unknown[]>;
 }) {
+  function reportRemoteUsageEvent(rendererId: number, event: TelemetryEventPayload): void {
+    try {
+      options.reportRemoteUsageEvent(rendererId, event);
+    } catch (error) {
+      // 埋点是旁路能力，不能把已成功的远程连接改写成业务失败。
+      options.logger.warn("[remote-usage-telemetry] dispatch failed", {
+        elementName: event.elementName,
+        error,
+      });
+    }
+  }
+
+  const finalArmsCustomEventE2E = options.finalArmsCustomEventE2EEnabled
+    ? enableSharedFinalArmsCustomEventE2EController()
+    : null;
+
+  configureRemoteUsageArmsTelemetry({
+    armsCustomContext: options.armsCustomContext,
+    getRemoteConnectionStats: options.getRemoteConnectionStats,
+    sendCustom: (payload) =>
+      armsRum.sendCustom(payload as Parameters<typeof armsRum.sendCustom>[0]),
+    e2eController: finalArmsCustomEventE2E,
+    logger: options.logger,
+  });
+
+  function reportRemoteConnectResultToArmsSafely(
+    params: Parameters<typeof reportRemoteConnectResultToArms>[0],
+  ): void {
+    try {
+      reportRemoteConnectResultToArms(params);
+    } catch (error) {
+      options.logger.warn("[remote-usage-arms] connect result reporter failed", { error });
+    }
+  }
+
   ipcMain.on(InternalChannels.ScopedServicePortReady, (event, rawPayload: unknown) => {
     if (!rawPayload || typeof rawPayload !== "object") return;
-    const payload = rawPayload as { sessionId?: unknown; attachmentId?: unknown };
+    const payload = rawPayload as {
+      sessionId?: unknown;
+      attachmentId?: unknown;
+    };
     const sessionId = typeof payload.sessionId === "string" ? payload.sessionId.trim() : "";
     const attachmentId =
       typeof payload.attachmentId === "string" ? payload.attachmentId.trim() : "";
     if (!sessionId || !attachmentId) return;
-    options.confirmRendererAttachmentReady(event.sender.id, { sessionId, attachmentId });
+    options.confirmRendererAttachmentReady(event.sender.id, {
+      sessionId,
+      attachmentId,
+    });
   });
-  // 遥测移除（P1）：这里原有 finalArmsCustomEventE2E 控制器与三个 E2E IPC
-  // （Read/Clear/ConfigureFinalArmsCustomEventsE2E），随 desktopArmsCustomEvent 删除。
+  if (finalArmsCustomEventE2E) {
+    ipcMain.handle(PlatformChannels.ReadFinalArmsCustomEventsE2E, () =>
+      finalArmsCustomEventE2E.read(),
+    );
+    ipcMain.handle(PlatformChannels.ClearFinalArmsCustomEventsE2E, () => {
+      finalArmsCustomEventE2E.clear();
+    });
+    ipcMain.handle(
+      PlatformChannels.ConfigureFinalArmsCustomEventsE2E,
+      (_event, request: unknown) => {
+        finalArmsCustomEventE2E.configure(
+          request as Parameters<typeof finalArmsCustomEventE2E.configure>[0],
+        );
+      },
+    );
+  }
+
+  registerWebRemoteControlIpcHandlers({
+    reportRemoteUsageEvent,
+    webRemoteControlManager: options.webRemoteControlManager,
+  });
 
   ipcMain.on(PlatformChannels.OAuthRegisterState, (event, payload: unknown) => {
     const registration = parseOAuthStateRegistration(payload);
@@ -201,8 +341,6 @@ export function registerRemoteIpcHandlers(options: {
       options.logger.warn("[open-external] blocked unsupported url", url);
       return;
     }
-    // 修复(X5):file: 协议交给 openFileUrlInDefaultApp(转路径 + openPath),
-    // shell.openExternal 处理不了本地文件 URL。
     if (new URL(url).protocol === "file:") {
       void openFileUrlInDefaultApp(url, options.logger, options.confirmExecutableFileOpen);
       return;
@@ -239,18 +377,72 @@ export function registerRemoteIpcHandlers(options: {
   );
 
   ipcMain.on(PlatformChannels.RendererReady, (event) => {
-    // 遥测移除（P1）：这里原有 appTelemetryRuntime.onRendererReady 上报；
-    // 补投启动期待处理 deep link 的本地行为必须保留。
-    deliverPendingDeepLink(event.sender);
+    const hasPendingOAuthCallback = deliverPendingDeepLink(event.sender);
+    options.appTelemetryRuntime.onRendererReady({
+      hasPendingOAuthCallback,
+      rendererId: event.sender.id,
+    });
   });
 
-  // 遥测移除（P1）：这里原有 SyncTelemetryContext / ReportTelemetryEvent /
-  // ReportArmsCustomEvent 三个上报 IPC handler（renderer → main → TelemetryCore / ARMS SDK）。
-  // 对应 PlatformChannels 与 preload 桥已删除，handler 一并移除。
+  ipcMain.on(PlatformChannels.SyncTelemetryContext, (event, context: unknown) => {
+    const result = telemetryRendererContextSchema.safeParse(context);
+    if (!result.success) return;
+    options.appTelemetryRuntime.syncRendererContext({
+      rendererId: event.sender.id,
+      context: result.data,
+    });
+  });
 
-  // OAuth 回调已处理：原本这里还会通知 appTelemetryRuntime 并刷新 ARMS user.id，
-  // 遥测删除后本 handler 无副作用，但 IPC 契约保留（renderer 仍会发这个通知）。
-  ipcMain.on(PlatformChannels.OAuthCallbackHandled, () => {});
+  ipcMain.handle(PlatformChannels.ReportTelemetryEvent, async (_event, payload: unknown) => {
+    const result = rendererTelemetryEventPayloadSchema.safeParse(payload);
+    if (!result.success) {
+      options.logger.warn(
+        "[report-telemetry-event] invalid payload:",
+        formatZodError(result.error),
+      );
+      return;
+    }
+
+    await options.appTelemetryCore.reportEvent(result.data);
+  });
+
+  ipcMain.handle(PlatformChannels.ReportArmsCustomEvent, async (event, payload: unknown) => {
+    const result = armsCustomEventPayloadSchema.safeParse(payload);
+    if (!result.success) {
+      options.logger.warn(
+        "[report-arms-custom-event] invalid payload:",
+        formatZodError(result.error),
+      );
+      return;
+    }
+
+    try {
+      dispatchFinalArmsCustomEvent({
+        payload: result.data,
+        context: {
+          ...options.armsCustomContext,
+          rendererId: event.sender.id,
+        },
+        e2eController: finalArmsCustomEventE2E,
+        // FinalArmsCustomEventPayload 是 SDK RumCustomEvent 的收窄子集；SDK 额外要求
+        // BaseObject 索引签名，但这里不会动态追加未声明字段。
+        sendCustom: (payload) =>
+          armsRum.sendCustom(payload as Parameters<typeof armsRum.sendCustom>[0]),
+      });
+    } catch (error) {
+      options.logger.warn(
+        "[report-arms-custom-event] sendCustom failed:",
+        normalizeUnknownError(error).message,
+      );
+    }
+  });
+
+  ipcMain.on(PlatformChannels.OAuthCallbackHandled, (event) => {
+    options.appTelemetryRuntime.onOAuthCallbackHandled({
+      rendererId: event.sender.id,
+    });
+    options.onOAuthCallbackHandledSideEffect?.();
+  });
 
   ipcMain.on(PlatformChannels.ShowTaskNotification, (event, payload: unknown) => {
     dispatchTaskNotification({ event, payload, logger: options.logger });
@@ -276,6 +468,7 @@ export function registerRemoteIpcHandlers(options: {
       workspacePath?: unknown;
       workspaceIdentity?: unknown;
       connectTrigger?: unknown;
+      confirmSourceServerInstall?: unknown;
     } =
       rawPayload && typeof rawPayload === "object" && "target" in rawPayload
         ? (rawPayload as {
@@ -284,6 +477,7 @@ export function registerRemoteIpcHandlers(options: {
             workspacePath?: unknown;
             workspaceIdentity?: unknown;
             connectTrigger?: unknown;
+            confirmSourceServerInstall?: unknown;
           })
         : { target: rawPayload, requestId: undefined };
     const result = remoteTargetSchema.safeParse(wrappedPayload.target);
@@ -306,9 +500,12 @@ export function registerRemoteIpcHandlers(options: {
       wrappedPayload.workspaceIdentity.trim().length > 0
         ? wrappedPayload.workspaceIdentity
         : undefined;
-    // 遥测移除（P1）：connectTrigger 原本只用于 buildRemoteWorkspaceConnectResultTelemetry /
-    // reportRemoteConnectResultToArms 的事件维度，已随上报链路删除。renderer 仍会带上这个字段，
-    // 但 main 不再需要归一化它。
+    const connectTriggerValue = wrappedPayload.connectTrigger;
+    const connectTrigger =
+      connectTriggerValue === "reconnect" || connectTriggerValue === "restore"
+        ? connectTriggerValue
+        : "new";
+    const confirmSourceServerInstall = wrappedPayload.confirmSourceServerInstall === true;
 
     try {
       const win = BrowserWindow.fromWebContents(event.sender);
@@ -316,26 +513,121 @@ export function registerRemoteIpcHandlers(options: {
         throw new Error("未找到当前窗口，无法创建远程 session");
       }
 
-      // 遥测移除（P1）：这里原有 lifecycle 选项 { remoteUsageTelemetryEligible: true } 以及
-      // 成功分支的 reportRemoteUsageEvent / reportRemoteConnectResultToArmsSafely 两次上报。
+      let reusedConnectionTarget: RemoteTarget | undefined;
       const sessionId = await options.createRemoteWorkspaceSession(
         win,
         result.data,
         requestId,
-        workspacePath ? { workspacePath, workspaceIdentity } : undefined,
+        workspacePath || confirmSourceServerInstall
+          ? {
+              workspacePath,
+              workspaceIdentity,
+              ...(confirmSourceServerInstall ? { confirmSourceServerInstall: true } : {}),
+            }
+          : undefined,
+        {
+          remoteUsageTelemetryEligible: true,
+          onConnected: (descriptor) => {
+            reusedConnectionTarget = descriptor.reusedConnectionTarget;
+          },
+        },
       );
-      return { success: true, sessionId };
+      reportRemoteUsageEvent(
+        event.sender.id,
+        buildRemoteWorkspaceConnectResultTelemetry({
+          result: "success",
+          remoteKind: result.data.kind,
+          connectTrigger,
+        }),
+      );
+      reportRemoteConnectResultToArmsSafely({
+        rendererId: event.sender.id,
+        result: "success",
+        remoteKind: result.data.kind,
+        connectTrigger,
+      });
+      return {
+        success: true,
+        sessionId,
+        ...(reusedConnectionTarget ? { reusedConnectionTarget } : {}),
+      };
     } catch (error) {
-      const normalizedError = normalizeUnknownError(error);
+      const normalizedError = normalizeRemoteConnectionError(error);
+      const errorCategory = classifyRemoteUsageError(error);
       // 这里之前直接把 Error 对象交给 logger，落盘时会被 JSON.stringify 压成 `{}`。
       // 改成显式展开 message/code/stack，保证远程建连失败时主进程日志里能看到真实上下文。
       options.logger.error("[connect-remote] caught error:", {
+        requestId,
+        confirmSourceServerInstall,
         message: normalizedError.message,
         code: normalizedError.code,
         stack: error instanceof Error ? error.stack : undefined,
       });
-      return { success: false, error: normalizedError.message };
+      reportRemoteUsageEvent(
+        event.sender.id,
+        buildRemoteWorkspaceConnectResultTelemetry({
+          result: "failure",
+          remoteKind: result.data.kind,
+          connectTrigger,
+          errorCategory,
+        }),
+      );
+      reportRemoteConnectResultToArmsSafely({
+        rendererId: event.sender.id,
+        result: "failure",
+        remoteKind: result.data.kind,
+        connectTrigger,
+        errorCategory,
+      });
+      const reasonCode = isPublicRemoteReasonCode(normalizedError.code)
+        ? normalizedError.code
+        : undefined;
+      const retryable = reasonCode ? readRetryable(error) : undefined;
+      const profileId = hostRemoteWorkspaceConnectFailedResponseSchema.shape.profileId.safeParse(
+        (reasonCode === "source-server-upgrade-required" ||
+          reasonCode === "source-server-install-required") &&
+          error &&
+          typeof error === "object" &&
+          "profileId" in error
+          ? error.profileId
+          : undefined,
+      );
+      const resolvedWslTarget =
+        hostRemoteWorkspaceConnectFailedResponseSchema.shape.resolvedWslTarget.safeParse(
+          (reasonCode === "source-server-install-required" ||
+            reasonCode === "source-server-upgrade-required") &&
+            error &&
+            typeof error === "object" &&
+            "resolvedWslTarget" in error
+            ? error.resolvedWslTarget
+            : undefined,
+        );
+      return {
+        success: false,
+        error: normalizedError.message,
+        ...(reasonCode ? { reasonCode } : {}),
+        ...(retryable !== undefined ? { retryable } : {}),
+        ...(profileId.success && profileId.data ? { profileId: profileId.data } : {}),
+        ...(resolvedWslTarget.success && resolvedWslTarget.data
+          ? { resolvedWslTarget: resolvedWslTarget.data }
+          : {}),
+      };
     }
+  });
+
+  ipcMain.handle(PlatformChannels.RequestSourceSettingsAttachment, (event, rawPayload: unknown) => {
+    const sourceServerId =
+      rawPayload &&
+      typeof rawPayload === "object" &&
+      "sourceServerId" in rawPayload &&
+      typeof rawPayload.sourceServerId === "string"
+        ? rawPayload.sourceServerId.trim()
+        : "";
+    if (!sourceServerId) throw new Error("sourceServerId is required");
+    if (!options.attachSourceSettings) {
+      throw new Error("Source settings attachment is unavailable");
+    }
+    return options.attachSourceSettings(event.sender, sourceServerId);
   });
 
   ipcMain.handle(
@@ -360,31 +652,43 @@ export function registerRemoteIpcHandlers(options: {
 
   ipcMain.handle(
     PlatformChannels.BindRemoteWorkspaceSessionContext,
-    async (event, rawPayload: unknown) => {
-      if (!rawPayload || typeof rawPayload !== "object") {
-        throw new Error("远程 workspace context payload 无效");
+    async (event, rawPayload: unknown): Promise<BindRemoteWorkspaceSessionContextIpcResult> => {
+      try {
+        if (!rawPayload || typeof rawPayload !== "object") {
+          throw new Error("远程 workspace context payload 无效");
+        }
+        const payload = rawPayload as {
+          remoteSessionId?: unknown;
+          workspacePath?: unknown;
+          workspaceIdentity?: unknown;
+          workspacePurpose?: unknown;
+        };
+        const remoteSessionId =
+          typeof payload.remoteSessionId === "string" ? payload.remoteSessionId.trim() : "";
+        const workspacePath =
+          typeof payload.workspacePath === "string" ? payload.workspacePath : "";
+        const workspaceIdentity =
+          typeof payload.workspaceIdentity === "string" ? payload.workspaceIdentity.trim() : "";
+        const workspacePurpose =
+          payload.workspacePurpose === "project" || payload.workspacePurpose === "conversation"
+            ? payload.workspacePurpose
+            : undefined;
+        if (!remoteSessionId || !workspacePath.trim()) {
+          throw new Error("远程 workspace context 缺少 sessionId 或 workspacePath");
+        }
+        const result = await options.bindRemoteWorkspaceSessionContext(
+          remoteSessionId,
+          {
+            workspacePath,
+            ...(workspaceIdentity ? { workspaceIdentity } : {}),
+            ...(workspacePurpose ? { workspacePurpose } : {}),
+          },
+          event.sender.id,
+        );
+        return { success: true, result };
+      } catch (error) {
+        return toBindIpcFailure(error);
       }
-      const payload = rawPayload as {
-        remoteSessionId?: unknown;
-        workspacePath?: unknown;
-        workspaceIdentity?: unknown;
-      };
-      const remoteSessionId =
-        typeof payload.remoteSessionId === "string" ? payload.remoteSessionId.trim() : "";
-      const workspacePath = typeof payload.workspacePath === "string" ? payload.workspacePath : "";
-      const workspaceIdentity =
-        typeof payload.workspaceIdentity === "string" ? payload.workspaceIdentity.trim() : "";
-      if (!remoteSessionId || !workspacePath.trim()) {
-        throw new Error("远程 workspace context 缺少 sessionId 或 workspacePath");
-      }
-      await options.bindRemoteWorkspaceSessionContext(
-        remoteSessionId,
-        {
-          workspacePath,
-          ...(workspaceIdentity ? { workspaceIdentity } : {}),
-        },
-        event.sender.id,
-      );
     },
   );
 
@@ -396,7 +700,7 @@ export function registerRemoteIpcHandlers(options: {
     try {
       return await options.isDockerDaemonAvailable();
     } catch (error) {
-      options.logger.warn("[is-docker-available] detect failed:", error);
+      options.logger.warn("[is-docker-available] detect failed:", describeDiscoveryError(error));
       return false;
     }
   });
@@ -405,7 +709,7 @@ export function registerRemoteIpcHandlers(options: {
     try {
       return await options.listAvailableWSLDistros();
     } catch (error) {
-      options.logger.warn("[list-wsl-distros] detect failed:", error);
+      options.logger.warn("[list-wsl-distros] detect failed:", describeDiscoveryError(error));
       return [];
     }
   });
@@ -414,7 +718,7 @@ export function registerRemoteIpcHandlers(options: {
     try {
       return await options.listAvailableDockerContainers();
     } catch (error) {
-      options.logger.warn("[list-docker-containers] detect failed:", error);
+      options.logger.warn("[list-docker-containers] detect failed:", describeDiscoveryError(error));
       return [];
     }
   });

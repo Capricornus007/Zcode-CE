@@ -24,6 +24,7 @@ import {
   projectMessagesForMediaBudget,
   readRawFinishReason,
 } from "../helpers/index.js";
+import { applyCrossProviderMessageHygiene } from "../helpers/cross-provider-message-hygiene.js";
 import type { RunModelTextRequestOptions, RuntimeModelTextResult } from "../types.js";
 import type { AgentRuntimeInternal } from "../internal.js";
 import { modelRequestTokenLimitLogContext } from "./model-token-limits.js";
@@ -34,8 +35,15 @@ import {
   getOrCreateTextBlock,
 } from "./reasoning-stream.js";
 import { createRefreshRuntimeHeadersBeforeModelAttempt } from "./model-runtime-headers.js";
-import { resolveModelRequestSessionTypeFromTaskType } from "./model-request-session-type.js";
 import { isOutputTokenLimitFinishReason } from "./turn-output-token-continuation.js";
+// 重植（3.15.1 升级整取 model.ts 时被官方版冲掉）：缓存稳定性 linter 与自适应思考档
+// 两个 CE 模块的运行时接线。
+import { trackProviderRequestStabilityForRuntime } from "../../model/cache-stability.js";
+import {
+  isAdaptiveReasoningEnabled,
+  requestEndsWithToolResult,
+  resolveAdaptiveReasoningLevel,
+} from "../../model/adaptive-reasoning.js";
 
 const TOOL_INPUT_STREAM_DELTA_FALLBACK_FLUSH_CHARS = 4096;
 
@@ -55,6 +63,38 @@ export async function runModelTextRequest(
     providerId: model.providerId,
     modelId: model.modelId,
   };
+  // 跨 provider 清洗（吸收 pi transform-messages）：换模型后历史里的异源 thinking
+  // 与中断留下的孤儿工具调用/结果，都必须在进入 provider 前修正，否则严格 provider
+  // 直接拒绝整次请求。插在媒体投影之前——清洗只动 role/block 配对，不引入新媒体。
+  const hygieneProjection = applyCrossProviderMessageHygiene(
+    options.messages,
+    executionModelSelection,
+    options.sourceEntries,
+  );
+  if (
+    hygieneProjection.diagnostics.droppedReasoningBlockCount > 0 ||
+    hygieneProjection.diagnostics.synthesizedOrphanToolResultCount > 0 ||
+    hygieneProjection.diagnostics.droppedOrphanToolResultCount > 0
+  ) {
+    this.logger?.info("Cross-provider message hygiene applied", {
+      ...traceContextToLogContext(options.traceContext),
+      event: "model.request.cross_provider_hygiene",
+      module: "core.runtime",
+      targetModel: `${model.providerId}/${model.modelId}`,
+      ...hygieneProjection.diagnostics,
+    });
+  }
+  const hygieneOptions: RunModelTextRequestOptions =
+    hygieneProjection.messages === options.messages && !options.sourceEntries
+      ? options
+      : {
+          ...options,
+          messages: hygieneProjection.messages,
+          ...(options.sourceEntries
+            ? { sourceEntries: hygieneProjection.sourceEntries }
+            : {}),
+        };
+  options = hygieneOptions;
   // 闲时 turn 只覆盖了父 runtime 的默认模型，foreground child 重新建
   // request 时仍读取 session 配置，导致 provider options/capability 与本轮模型分叉。
   // turn 快照存在时必须整体采用快照，不能用 `??` 回退到用户模型的字段。
@@ -91,8 +131,8 @@ export async function runModelTextRequest(
   // 任务预算；adapter 只做 provider 兼容映射，不再施加独立 global cap。
   const modelInvocationContext = {
     metadata: traceContextToLogContext(projectedOptions.traceContext),
-    modelRequestSessionType: resolveModelRequestSessionTypeFromTaskType(this.config.taskType),
-    // 重试预算与准入端口不在这里设：它们是 runtime 层字段，由 createRuntimeModel 绑在句柄上，turn step 与工具内部的模型调用同一来源。
+    // 会话类型、重试预算与准入端口由 createRuntimeModel 绑在句柄上
+    // turn step 与工具内部的模型调用同一来源。
     modelCall: {
       // 普通 Agent Step 以前只靠 metadata.querySource 在 Adapter 中反推
       // operation/actor；元数据一旦改名或缺失，就会误记为 tool_internal_model_call。
@@ -152,9 +192,47 @@ export async function runModelTextRequest(
   const contextUsageBreakdown = this.buildContextUsageBreakdownFromSnapshot(contextUsageSnapshot);
   this.logContextUsageSnapshot(projectedOptions, contextUsageSnapshot);
 
+  // 重植：缓存稳定性检测（CE cache-stability linter）——正常增长=尾部追加；任何旧前缀内
+  // 的变异都会作废上一次缓存写。只在检测到变异时落 info 日志（罕见事件，生产可见），
+  // 稳定时零输出。
+  const stabilityReport = trackProviderRequestStabilityForRuntime(this, modelRequest);
+  if (stabilityReport?.mutatedBeforeTail) {
+    this.logger?.info("Provider request cache stability: prefix mutated", {
+      ...traceContextToLogContext(projectedOptions.traceContext),
+      cacheStability: {
+        systemChanged: stabilityReport.systemChanged,
+        toolsChanged: stabilityReport.toolsChanged,
+        firstMutatedMessageIndex: stabilityReport.firstMutatedMessageIndex,
+        summary: stabilityReport.summary,
+      },
+    });
+  }
+
+  // 重植：自适应思考档（experimental，默认关闭）——会话配置（App 设置→Agent 运行时偏好）
+  // 优先，环境变量 ZCODE_ADAPTIVE_REASONING 为 CLI/TUI 无设置链路的后备。工具续跑步降一档。
+  const adaptiveReasoningLevel = resolveAdaptiveReasoningLevel({
+    enabled: this.config.adaptiveReasoning?.enabled === true || isAdaptiveReasoningEnabled(),
+    currentLevel: model.options.reasoningLevel,
+    supportedLevels: model.optionSpecs?.reasoningLevel?.values,
+    endsWithToolResult: requestEndsWithToolResult(modelRequest.messages),
+  });
+  const requestWithOptions = adaptiveReasoningLevel
+    ? {
+        ...modelRequest,
+        options: { ...modelRequest.options, reasoningLevel: adaptiveReasoningLevel },
+      }
+    : modelRequest;
+  if (adaptiveReasoningLevel) {
+    this.logger?.info("[adaptive-reasoning] 工具续跑步降档", {
+      ...traceContextToLogContext(projectedOptions.traceContext),
+      from: model.options.reasoningLevel,
+      to: adaptiveReasoningLevel,
+    });
+  }
+
   if (!this.shouldStreamModelText()) {
     const result = await runWithModelInvocationContext(modelInvocationContext, () =>
-      model.generateText(modelRequest),
+      model.generateText(requestWithOptions),
     );
     const normalizedToolCalls = normalizeModelToolCallsForRuntime(result.toolCalls, {
       logger: this.logger,
@@ -251,7 +329,7 @@ export async function runModelTextRequest(
   };
 
   const modelStream = runWithModelInvocationContext(modelInvocationContext, () =>
-    model.streamText(modelRequest),
+    model.streamText(requestWithOptions),
   );
   finishAssembly();
   try {
@@ -349,7 +427,7 @@ export async function runModelTextRequest(
             reasoningById,
             allocateBlockIndex,
           });
-          block.text += event.text;
+          block.text += sanitizeLoneSurrogates(event.text);
           options.onStreamReasoningDelta?.(event.text);
           if (event.providerMetadata) block.providerOptions = event.providerMetadata;
           publishStreamSnapshot();
@@ -377,6 +455,8 @@ export async function runModelTextRequest(
           break;
         }
 
+        // 原始参数流保留包装结构；目标身份由公共准入产生，再通过工具事件交给展示投影。
+        // 不从参数 delta 推测执行目标，也不为展示身份调整模型流或工具调度时序。
         case "tool_input_start": {
           const toolCallId = event.id as ToolCallId;
           toolInputDeltaBuffers.delete(toolCallId);

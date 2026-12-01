@@ -76,6 +76,7 @@ export function mergeMcpServerStatusSnapshots(
       failureKind: mapped.failureKind,
       serverRequestId: mapped.serverRequestId,
       toolCount: snapshot.toolCount,
+      workspaceTrust: server.scope === "workspace" ? snapshot.workspaceTrust : undefined,
       changed: false,
       lastConnected:
         mapped.status === "connected" ? new Date(snapshot.updatedAt) : server.lastConnected,

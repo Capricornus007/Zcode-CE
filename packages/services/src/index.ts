@@ -1,6 +1,6 @@
 // Descriptors & collection (browser-safe)
 export { type ServiceDescriptor, createServiceDescriptor } from "./descriptors.js";
-export { ServiceCollection } from "./collection.js";
+export { ServiceCollection, type ServiceExposurePolicy } from "./collection.js";
 export {
   IModelSelectionService,
   IProviderSettingsService,
@@ -46,14 +46,19 @@ export type {
   ConversationShareTurnPreflightResult,
   PublishTextConversationInput,
 } from "./conversation-share/conversationShare.js";
-// 遥测已移除（P1）：conversation-telemetry/conversationTelemetry.ts（UI 埋点 supervisor 的
-// 只读 workspace 服务桥）已删除，唯一消费者 ConversationTelemetryAttachment.tsx 同步删除。
-// 注意 ConversationTelemetryFact **协议类型本身保留** —— zcode-server-cli 的
-// taskActivityTracker.ts:55-66 用它做 running-task 计数与心跳，属功能而非遥测。
+// Conversation share 的具体实现依赖 Node 文件系统，只能从 @zcode/services/node 引入；
+// 根入口必须保持 browser-safe，避免 renderer 解析到 node:* 模块。
+export {
+  createConversationTelemetryService,
+  type ConversationTelemetryWorkspaceTarget,
+  type IConversationTelemetryService,
+} from "./conversation-telemetry/conversationTelemetry.js";
 
 // File service — IFileService is both a type (interface) and value (descriptor)
 export { IFileService } from "./file/file.js";
 export { IMediaPreviewService } from "./media-preview/mediaPreview.js";
+export { ICloudContentService } from "#src/cloud-content/cloudContent.js";
+export { IMarketingTouchService } from "#src/marketing-touch/marketingTouch.js";
 export type { MediaPreviewPreparation } from "./media-preview/mediaPreview.js";
 
 // Git service — IGitService is both a type (interface) and value (descriptor)
@@ -71,6 +76,11 @@ export { ISettingService } from "./setting/setting.js";
 
 // Credential service — ICredentialService is both a type (interface) and value (descriptor)
 export { ICredentialService } from "./credential/credential.js";
+export { ISourceServerWorkspaceService } from "./source-server-workspace/sourceServerWorkspace.js";
+export {
+  ISourceServerManagementService,
+  type UpdateConnectionProfileInput,
+} from "./source-server-management/sourceServerManagement.js";
 
 // Broadcast service — IBroadcastService is both a type (interface) and value (descriptor)
 export { IBroadcastService } from "./broadcast/broadcast.js";
@@ -93,6 +103,28 @@ export type {
 
 // ZCode task wrapper service — task 列表/置顶/归档等 app 侧包装状态入口。
 export { IZCodeTaskService } from "./session/zcodeTaskService.js";
+
+// ---- CE 线增量导出（整版升级移植保留面）：工作区注册表（M1.3·侧栏枚举唯一真相源）----
+// Entry/ListResult 类型权威在 @zcode/shared 的 workspace-registry.ts，此处不重复导出。
+export { createWorkspaceRegistryService } from "./session/workspaceRegistry.js";
+// ---- CE 线增量导出：手动领取（周末/体验套餐）claim 平面 + Bot 附件限额 ----
+// claim 平面：验证码求解器注入点 + 配置读取（设置页手动领取链路消费）。
+export {
+  createManualClaimCaptcha,
+  type ManualClaimCaptcha,
+  type ManualClaimCaptchaSolver,
+} from "./coding-plan-subscription/manualClaimCaptcha.js";
+export {
+  createManualClaimPlanClient,
+  MANUAL_CLAIM_PATH,
+  MANUAL_CLAIM_PREVIEW_PATH,
+  type ManualClaimPlanClient,
+  type ManualClaimPlanClientOptions,
+} from "./coding-plan-subscription/manualClaimPlanClient.js";
+export {
+  BOT_MAX_ATTACHMENTS_PER_MESSAGE,
+  BOT_MAX_ATTACHMENT_SIZE_BYTES,
+} from "./bots/botAttachmentLimits.js";
 export type {
   ZCodeArchivedTaskDeletionResult,
   ZCodeModelTrajectory,
@@ -108,26 +140,27 @@ export type {
   ZCodeTaskListSortBy,
   ZCodeTaskListWorkspaceScope,
   ZCodeTaskReadyOutcome,
-  ZCodeGroupedTaskRef,
-  ZCodeGroupedTaskView,
-  ZCodeGroupedTaskViewNode,
-  ZCodeGroupedTaskViewOrderInput,
-  ZCodeGroupedTaskViewQuery,
-  ZCodeGroupedTaskViewStructure,
-  ZCodeGroupedTaskViewStructureMember,
-  ZCodeGroupedTaskViewStructureTopOrder,
-  ZCodeGroupedTaskViewTopLevelNodeRef,
-  ZCodeTaskGroup,
-  ZCodeTaskGroupColor,
 } from "./session/zcodeTaskService.js";
 export type { ZCodeTaskListItem } from "./session/zcodeTaskListTypes.js";
 
 export { IWindowControllerService } from "./window-controller/windowController.js";
+export {
+  IWindowProjectService,
+  IWindowRemoteProjectService,
+  IWindowProjectChangesService,
+  type WindowProjectDirectoryServices,
+} from "#src/window-project-directory/contract.js";
+export {
+  createWebRemoteProjectTreeActivityBridge,
+  createWindowProjectChangesService,
+  type WebRemoteProjectTask,
+} from "#src/window-project-directory/index.js";
 export type {
   WindowHostControllerFrame,
   WindowHostControllerMutation,
   WindowHostControllerTaskListItem,
   WindowHostControllerTaskListResult,
+  WindowHostTaskUnreadSignal,
 } from "./window-controller/windowController.js";
 
 // ZCode agent service — IZCodeAgentService is both a type (interface) and value (descriptor)
@@ -161,6 +194,8 @@ export type {
   ZCodeAgentRuntimeLifecycleEvent,
   ZCodeAgentRuntimePolicy,
   ZCodeAgentReadSessionParams,
+  ZCodeAgentRespondProviderRuntimeHeadersParams,
+  ZCodeAgentProviderRuntimeHeadersRequest,
   ZCodeAgentResumeSessionParams,
   ZCodeAgentRunAutomationNowResult,
   ZCodeAgentSavedWorkflowTarget,
@@ -193,6 +228,18 @@ export type {
   ZCodeSessionWorkspaceTarget,
 } from "./zcode-session/zcodeSession.js";
 
+// Bots service — IBotsService is both a type (interface) and value (descriptor).
+export { IBotsService } from "./bots/bots.js";
+export type {
+  BotRemoteWorkspaceResolver,
+  BotRemoteWorkspaceResolution,
+  BotBindCodeResult,
+  BotCreateBindCodeParams,
+  BotListWorkspaceRefsParams,
+  BotSaveBotParams,
+  BotTestResult,
+} from "./bots/bots.js";
+
 // Hooks service — IHooksService is both a type (interface) and value (descriptor).
 export { IHooksService } from "./hooks/hooks.js";
 
@@ -204,6 +251,8 @@ export {
 } from "./memory/memory.js";
 export type { ProjectMemoryFileSummary, ProjectMemoryWorkspaceSummary } from "./memory/memory.js";
 
+// OutputStyle service — IOutputStyleService is both a type (interface) and value (descriptor).
+export { IOutputStyleService } from "./output-style/outputStyle.js";
 export type { SessionRealtimePort } from "./session/sessionRealtimePort.js";
 
 // FileWatcher service — IFileWatcherService is both a type (interface) and value (descriptor)
@@ -216,26 +265,14 @@ export { IOAuthService } from "./oauth/oauth.js";
 export { IUsageStatsService } from "./usage-stats/usageStats.js";
 
 // Storage（资源管理器「存储」tab）：数据类型在 @zcode/shared；这里只导出服务接口与卷分组纯函数
-export type { IStorageService } from "./storage/contract.js";
+// StorageRootSpec 随契约再导出：desktop 的 Worker 协议按 contract.ts 的口径只从 services 入口取类型。
+export type { IStorageService, StorageRootSpec } from "./storage/contract.js";
 
 // CodingPlanSubscription service — ICodingPlanSubscriptionService is both a type (interface) and value (descriptor)
 export {
   ICodingPlanSubscriptionService,
   type OffPeakClientConfig,
 } from "./coding-plan-subscription/codingPlanSubscription.js";
-// claim 平面（周末/体验套餐领取）的服务层入口：验证码求解器注入点 + 配置读取。
-export {
-  createManualClaimCaptcha,
-  type ManualClaimCaptcha,
-  type ManualClaimCaptchaSolver,
-} from "./coding-plan-subscription/manualClaimCaptcha.js";
-export {
-  createManualClaimPlanClient,
-  MANUAL_CLAIM_PATH,
-  MANUAL_CLAIM_PREVIEW_PATH,
-  type ManualClaimPlanClient,
-  type ManualClaimPlanClientOptions,
-} from "./coding-plan-subscription/manualClaimPlanClient.js";
 export {
   IClientScenesService,
   type ClientSceneConfig,
@@ -265,6 +302,9 @@ export type {
 // Skills service — ISkillsService is both a type (interface) and value (descriptor)
 export { ISkillsService } from "./skills/skills.js";
 export { ISkillSyncService } from "./skill-sync/skillSync.js";
+export { IDeviceSyncStateService, IUserConfigSyncService } from "./data-sync/index.js";
+export type { IDataSyncCategoryService } from "./data-sync/index.js";
+export { IProviderProvisioningStatusService } from "./provider-provisioning-status/index.js";
 export { IMcpSyncService } from "./mcp-sync/mcpSync.js";
 export { IPluginSyncService } from "./plugin-sync/pluginSync.js";
 export {
@@ -283,11 +323,9 @@ export {
 } from "./cua-permission-broker/cuaPipSession.js";
 
 // Plugins service — IPluginsService is both a type (interface) and value (descriptor)
-// Modified by ZCode: 增量自上游 aac47556（同上）。
-export { IGenUiService } from "./gen-ui/contract.js";
 export { IPluginsService } from "./plugins/plugins.js";
 // 设置页插件管理薄服务（UI 平台能力面不再直触 zcodeAgentService）
-export { IPluginManagementService } from "./plugins/pluginManagement.js";
+export { IPluginManagementService, withPluginTelemetry } from "./plugins/pluginManagement.js";
 
 // Subagents service — ISubagentsService is both a type (interface) and value (descriptor)
 export { ISubagentsService } from "./subagents/subagents.js";
@@ -323,9 +361,40 @@ export type {
   FeedbackTicketSummary,
   FeedbackTicketType,
 } from "@zcode/shared";
-// Modified by ZCode: 增量自上游 aac47556——gen-ui 与 plugin-ui 桥契约导出。
+
+export { IProjectService, LEGACY_SINGLE_ROOT_PROJECT_PREFIX } from "#src/project/contract.js";
+export type {
+  ProjectTree,
+  ProjectTask,
+  ProjectTaskRef,
+  VirtualProject,
+  ProjectRoot,
+  SaveProjectInput,
+  ProjectDirectories,
+} from "#src/project/contract.js";
+
+export { IRemoteProjectService } from "#src/remote-projects/contract.js";
+export type {
+  RemoteProjectHost,
+  RemoteProjectEntry,
+  RemoteProjectCache,
+  RemoteProjectDirectory,
+} from "#src/remote-projects/contract.js";
+
+export { readProjectCatalog, projectSelectionId } from "#src/project-catalog/index.js";
+export type { ProjectCatalogPort, ProjectCatalogSnapshot } from "#src/project-catalog/contract.js";
+
+// 插件 UI 桥：描述符、参数类型与工厂；App-Provided Tools 另有独立描述符。
 export {
+  createPluginUiBridgeService,
+  createPluginUiAppToolsService,
+  createPluginUiSamplingService,
+  IPluginUiSamplingService,
+  type PluginUiSamplingParams,
+  type PluginUiCancelSamplingParams,
+  PluginUiBridgeError,
   IPluginUiAppToolsService,
+  type PluginUiAppToolInstanceParams,
   type PluginUiAppToolCallParams,
   type PluginUiAppToolAcceptedResult,
   type PluginUiRegisterAppToolsParams,
@@ -347,36 +416,25 @@ export {
   type PluginUiSurfaceEntry,
   type PluginUiWorkspaceTarget,
 } from "./plugin-ui-bridge/contract.js";
-export {
-  IPluginUiSamplingService,
-  type PluginUiSamplingParams,
-  type PluginUiCancelSamplingParams,
-} from "./plugin-ui-bridge/samplingContract.js";
 export { IClientConfigService } from "./client-config/clientConfig.js";
 
-// Bots service — IBotsService is both a type (interface) and value (descriptor).
-export { IBotsService } from "./bots/bots.js";
-// 入站请求体上限的耦合依据（packages/server 的 /bot/** 上限由这两个常量推导）：
-// 合法最大 payload = ceil(N × S / 3) × 4（base64 膨胀）+ JSON 外壳。
-// 导出是为了让 packages/server 的 botIngress.test.ts 能写耦合断言而不是把 4/5MiB
-// 抄一遍（抄一遍的话测试自己也会漂移）。见 BOT-INGRESS-SPEC §7.1.1。
-//
-// 必须从无依赖叶子模块导出，不能从 ./bots/botsService.js（task-111 修复）：
-// botsService → attachmentUrlGuard → undici（Node-only），而 undici 顶层就读
-// process.versions.node ⇒ 这两个常量一旦从 botsService 导出，本入口的导出闭包
-// 就被拉进 undici，浏览器产物里直接 ReferenceError: process is not defined，
-// Web 客户端白屏（真浏览器实测；同批还有 paths.ts 顶层的 homedir 崩溃）。
-// 这与 node.ts:544-545 的既有约定同源：依赖 node:* 的实现只经 @zcode/services/node
-// 暴露，防止 browser-safe 根入口把 Node-only 依赖带进 renderer。
-// 护栏：test/browserSafeBarrelClosure.test.ts 断言本入口闭包不含 undici/node:*/paths.ts。
+export { IHighspeedCardService } from "./highspeed/highspeedCard.js";
 export {
-  BOT_MAX_ATTACHMENTS_PER_MESSAGE,
-  BOT_MAX_ATTACHMENT_SIZE_BYTES,
-} from "./bots/botAttachmentLimits.js";
+  HighspeedCardService,
+  createHighspeedHttpTransport,
+  buildHighspeedTurnExecution,
+} from "./highspeed/highspeedCardService.js";
+export { createHighspeedMockTransport } from "./highspeed/highspeedMockTransport.js";
+
+export { IGenUiService } from "./gen-ui/contract.js";
+export type { GenUiPrepareParams } from "./gen-ui/contract.js";
+
+export { ITaskGroupService } from "#src/task-groups/contract.js";
 export type {
-  BotBindCodeResult,
-  BotCreateBindCodeParams,
-  BotListWorkspaceRefsParams,
-  BotSaveBotParams,
-  BotTestResult,
-} from "./bots/bots.js";
+  TaskGroup,
+  TaskGroupColor,
+  TaskGroupStructure,
+  GroupTaskRef,
+  GroupNode,
+  MoveGroupNode,
+} from "#src/task-groups/contract.js";

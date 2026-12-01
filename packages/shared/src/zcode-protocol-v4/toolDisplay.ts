@@ -1,4 +1,3 @@
-// Modified by ZCode: 搬自上游 zai-org/ZCode aac47556 (Apache-2.0)；按本仓 docs/development/copy-and-format.md §3 去掉注释里的 markdown 强调，其余与上游一致。
 // zcode-protocol-v4 toolCall 的展示层 schema。
 // 从 rows.ts 拆出：两侧增量叠加后 rows.ts 触发 oxlint max-lines(400)。
 // 本文件只含不依赖 rowBaseFields 的纯展示 union，rows.ts 单向依赖它，无循环。
@@ -22,7 +21,7 @@ import {
 // errorCode/suggestedAction/media(screenshot) 等结构化内容带到 renderer）。consume-main 之前
 // 缺这个 union + toolOutputSchema.display 字段——协议层 zod 校验会把 agent 下发的 display 整个
 // strip 掉，导致 UI 永远拿不到 display?.kind==="cua"，CUA 工具调用退化成 fallback 渲染。
-const toolResultDisplaySchema = z.discriminatedUnion("kind", [
+export const toolResultDisplaySchema = z.discriminatedUnion("kind", [
   bashOutputDisplaySchema,
   z.object({
     kind: z.literal("file_diff"),
@@ -156,7 +155,7 @@ export type ToolResultDisplay = z.infer<typeof toolResultDisplaySchema>;
 
 // §4.4.5 toolCall。终态 output 全档统一 head+tail 截断（R-10），超出走 truncated.ref 按需拉。
 //
-// ⚠ display 在信封层不设门（`.optional().catch(undefined)`）：解析不过就退化成「这张卡没有
+// ⚠ display 在信封层**不设门**（`.optional().catch(undefined)`）：解析不过就退化成「这张卡没有
 // 载荷」，而不是让整条 row、整帧、整条订阅失败。四个嵌入点共用这条规则——本文件的
 // toolOutputSchema、rows.ts 的 toolCallRow、snapshot.ts 的确认预览、workflow-row-meta.ts 的
 // 启动行图；spec 见 V4 协议规约 §4.4.5 与
@@ -195,6 +194,8 @@ export const toolProgressSchema = z.object({
   fraction: z.number().min(0).max(1).optional(),
   total: z.number().optional(),
   message: z.string().max(200).optional(),
+  /** 已等待时长（TaskOutput 阻塞等待心跳）。无可量化 fraction 的长等待也要有可见进度。 */
+  elapsedMs: z.number().nonnegative().finite().optional(),
   updatedAt: timestampSchema,
 });
 export type ToolProgress = z.infer<typeof toolProgressSchema>;

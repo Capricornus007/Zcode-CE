@@ -1,12 +1,27 @@
+import { getLocalTtftObserver } from "@/v4/telemetry/local-ttft/contract.js";
+import { GenUiMessageResponse } from "@/gen-ui/index.js";
+import { ConversationUserInputBubble } from "@/v4/ConversationUserInputBubble.js";
+import { expandTopicInputMessages } from "@/v4/topicInputMessages.js";
+import { ConnectedBotGroupDeliveryAction } from "@/v4/BotGroupDeliveryAction.js";
 /* oxlint-disable eslint(max-lines) -- v4 逐行 row 渲染分发集中收口（每种 row 一个 memo 叶子 + timelineMarker 分隔线），拆分会打散行类型对照。 */
 // Modified by ZCode: F2 提取: ConversationAssistantTextActions 增加 compactForRemoteControl prop 与 resolveTooltip 紧凑态行为(上游 compactForRemoteControl)。
 // Modified by ZCode: 行分发补 unreadable 占位（消费侧对齐上游 v3.18.2 逐行降级的 §4.4.9）：读不懂的行必须显形，不得静默跳过。
 import { useIsOfficeMode } from "@/hooks/useInterfaceMode.js";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   ArchiveIcon,
   ArrowRightLeftIcon,
   CheckIcon,
+  Clock,
   CopyIcon,
   FileClockIcon,
   FileIcon,
@@ -18,6 +33,7 @@ import {
   TrendingUpDownIcon,
   XIcon,
 } from "lucide-react";
+import { parseAutomationRunId } from "@zcode/shared";
 import {
   TID_V4_EDIT,
   TID_V4_EDIT_ATTACHMENT_REMOVE,
@@ -31,7 +47,7 @@ import {
   TID_V4_ROW,
   TID_V4_ROW_ATTACHMENTS,
   testId,
-} from "@zcode/shared";
+} from "@zcode/shared/test-ids";
 import type {
   AttachmentRef,
   ArtifactRow,
@@ -63,11 +79,7 @@ import {
   type ChatMediaAttachmentPreviewTarget,
 } from "@/ChatMediaAttachmentPreviewDialog.js";
 import type { PdfViewerRangeSource } from "@/components/ui/pdf-viewer.js";
-import {
-  MessageAction,
-  MessageActions,
-  MessageResponse,
-} from "@/components/ai-elements/message.js";
+import { MessageAction, MessageActions } from "@/components/ai-elements/message.js";
 import {
   Reasoning,
   ReasoningContent,
@@ -83,13 +95,20 @@ import {
 } from "@/ToolCallBlocks/renderers/createWorkflowInput.js";
 import { WorkflowRetuneRow } from "@/ToolCallBlocks/renderers/WorkflowRetuneRow.js";
 import { workflowRunDefaultConcurrency } from "@/components/workflow-timeline/workflowRunSettings.js";
-import { isAmendWorkflowToolCall } from "@/lib/workflowToolNames.js";
+import { isAmendWorkflowToolCall, isFillWorkflowHoleToolCall } from "@/lib/workflowToolNames.js";
+import {
+  readWorkflowHoleTarget,
+  workflowFillCounts,
+} from "@/ToolCallBlocks/renderers/createWorkflowHoleInput.js";
 import { ToolCallBlock } from "@/ToolCallBlocks.js";
 import { resolveWorkflowRunOpenToolCallId } from "@/v4/workflowRunCardJoin.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
+import { useOptionalPlatform } from "@/hooks/usePlatform.js";
+import { reportAppTelemetryEvent } from "@/lib/appTelemetry.js";
 import { runUserAction, runUserActionAsync } from "@/lib/userActionTelemetry.js";
 import { writeTextToClipboard } from "@/lib/clipboardText.js";
 import { logger } from "@/logger.js";
+import { PluginUiModelContextChip, formatPluginDisplayName } from "@/plugin-ui/index.js";
 import type { AssistantPreviewCard } from "@/lib/assistantPreviewCards.js";
 import {
   FileDisplayIcon,
@@ -196,7 +215,7 @@ const CopyRowAction = memo(function CopyRowAction({
         window.setTimeout(() => setCopied(false), 1200);
       },
       (error: unknown) => {
-        // 写入失败（无剪贴板 API 且 execCommand 回退也失败）：与改动前一致静默不打勾，
+        // 写入失败（无剪贴板 API 且 execCommand 回退也失败）：静默不打勾，
         // 只记日志，避免 unhandled rejection。
         logger.warn("[v4-copy] clipboard write failed", error);
       },
@@ -221,6 +240,7 @@ type UserInputEditHandler = (
   newText: string,
   attachments?: readonly AttachmentRef[],
   workspaceMode?: "preserve" | "rewind",
+  conversationQuotes?: import("@zcode/shared").ConversationSelectionText[],
 ) => Promise<CommandAck | boolean | void> | CommandAck | boolean | void;
 
 type AssistantMessageFeedback = "like" | "dislike";
@@ -250,7 +270,7 @@ export interface EditWorkspaceRewindAvailability {
   reason: "available" | "noFiles" | "reverted" | "running" | "unavailable";
 }
 
-interface ConversationRowViewProps {
+export interface ConversationRowViewProps {
   row: ConversationRow;
   /** 渲染上下文（theme/codePreviewSettings/workspacePath）；宿主保证引用稳定。 */
   context: ConversationRowRenderContext;
@@ -329,6 +349,48 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
   const [videoPreviewRef, setVideoPreviewRef] = useState<string | null>(null);
   const [videoPreviewLoading, setVideoPreviewLoading] = useState(false);
   const [videoPreviewError, setVideoPreviewError] = useState(false);
+  const [textPreview, setTextPreview] = useState<ChatMediaAttachmentPreviewTarget | null>(null);
+  const [textLoading, setTextLoading] = useState(false);
+  const [textError, setTextError] = useState(false);
+  const textReadAbort = useRef<AbortController | null>(null);
+  useEffect(() => () => textReadAbort.current?.abort(), []);
+  const closeTextPreview = () => {
+    textReadAbort.current?.abort();
+    textReadAbort.current = null;
+    setTextPreview(null);
+  };
+  const openTextPreview = async (attachment: AttachmentRef, index: number) => {
+    if (!sessionId || !readAttachment) return;
+    textReadAbort.current?.abort();
+    const controller = new AbortController();
+    textReadAbort.current = controller;
+    setTextPreview({ filename: attachment.fileName, mediaType: "text/plain" });
+    setTextLoading(true);
+    setTextError(false);
+    try {
+      const result = await readAttachment({
+        sessionId,
+        ref: attachment.ref,
+        mediaType: attachment.mime,
+        ...(entityId ? { target: { rowId, entityId }, attachmentIndex: index } : {}),
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      if (!("bytes" in result)) throw new Error("Text attachment bytes unavailable");
+      setTextPreview({
+        filename: attachment.fileName,
+        mediaType: "text/plain",
+        textContent: new TextDecoder().decode(result.bytes),
+      });
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setTextError(true);
+        logger.warn("Text attachment preview failed", error);
+      }
+    } finally {
+      if (!controller.signal.aborted) setTextLoading(false);
+    }
+  };
   const [pdfPreview, setPdfPreview] = useState<ChatMediaAttachmentPreviewTarget | null>(null);
   const [pdfPreviewLoading, setPdfPreviewLoading] = useState(false);
   const [pdfPreviewError, setPdfPreviewError] = useState(false);
@@ -697,6 +759,8 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
     setPreviewOpen(true);
   };
   const items = visibleAttachments.map(({ attachment, index }) => {
+    const isTextMaterial =
+      attachment.sourceKind === "topic-history" || attachment.sourceKind === "clipboard-text";
     const ref = attachment.previewRef ?? attachment.ref;
     const isImage = attachment.mime.startsWith("image/");
     const isVideo = attachment.mime.startsWith("video/");
@@ -710,6 +774,7 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
     const previewItemIndex = previewEntries.findIndex((entry) => entry.index === index);
     // 图片与视频共用当前消息的媒体 gallery；video 首次成为 active item 时再读取。
     const canOpen =
+      (isTextMaterial && Boolean(sessionId && readAttachment)) ||
       (isImage && !isUnavailable && previewItemIndex >= 0) ||
       (isVideo && Boolean(sessionId && readAttachment)) ||
       (isPdf && Boolean(sessionId && (readAttachment || readAttachmentRange)));
@@ -744,18 +809,22 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
         onOpen={
           canOpen
             ? () =>
-                isPdf
-                  ? void openPdfPreview(attachment, attachmentIndices?.[index] ?? index)
-                  : selectPreviewItem(previewItemIndex)
+                isTextMaterial
+                  ? void openTextPreview(attachment, attachmentIndices?.[index] ?? index)
+                  : isPdf
+                    ? void openPdfPreview(attachment, attachmentIndices?.[index] ?? index)
+                    : selectPreviewItem(previewItemIndex)
             : undefined
         }
         openLabel={
           canOpen
-            ? isVideo
-              ? previewVideoOpenLabel
-              : isPdf
-                ? previewPdfOpenLabel
-                : previewOpenLabel
+            ? isTextMaterial
+              ? intl.formatMessage({ id: "chat.attachments.preview.openText" })
+              : isVideo
+                ? previewVideoOpenLabel
+                : isPdf
+                  ? previewPdfOpenLabel
+                  : previewOpenLabel
             : undefined
         }
         title={isUnavailable ? previewUnavailableLabel : undefined}
@@ -792,6 +861,13 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
               </span>
             </div>
           </>
+        ) : attachment.sourceKind === "topic-history" ? (
+          <span className="truncate text-ui-base font-medium text-foreground">
+            {intl.formatMessage(
+              { id: "chat.attachments.topicHistory" },
+              { count: attachment.messageCount ?? 0 },
+            )}
+          </span>
         ) : (
           <FileDisplayInline
             path={attachment.fileName}
@@ -831,6 +907,15 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
           {items}
         </Attachments>
       )}
+      <ChatMediaAttachmentPreviewDialog
+        attachment={textPreview}
+        open={textPreview !== null}
+        onOpenChange={(open) => {
+          if (!open) closeTextPreview();
+        }}
+        loading={textLoading}
+        error={textError}
+      />
       <ImagePreviewDialog
         initialIndex={previewIndex}
         items={previewItems}
@@ -858,7 +943,7 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
   );
 });
 
-const UserInputRowView = memo(function UserInputRowView({
+const SingleUserInputRowView = memo(function SingleUserInputRowView({
   row,
   context,
   onEdit,
@@ -876,12 +961,14 @@ const UserInputRowView = memo(function UserInputRowView({
   // 之后的引擎文本折进气泡底部的披露。提示词上下文解析也只看正文——尾注里没有用户引用。
   const { body: bodyText, epilogue } = splitUserInputEpilogue(row.text, row.epilogueStart);
   const parsedPrompt = useMemo(
-    () =>
-      parseComposerPromptContexts(bodyText, {
+    () => ({
+      ...parseComposerPromptContexts(bodyText, {
         workspacePath: context.workspacePath,
         workspaceIdentity: context.workspaceIdentity,
       }),
-    [bodyText, context.workspaceIdentity, context.workspacePath],
+      ...(row.conversationQuotes ? { conversationSelections: row.conversationQuotes } : {}),
+    }),
+    [context.workspaceIdentity, context.workspacePath, bodyText, row.conversationQuotes],
   );
   // 只用于把历史消息里的 share URL 尾块从可见正文里剥掉。
   // 该块已不再产出（见 ConversationComposer 的 promptText 注释）；这里保留解析，是为了让
@@ -938,15 +1025,25 @@ const UserInputRowView = memo(function UserInputRowView({
         !attachment.mime.startsWith("image/") && !attachment.mime.startsWith("video/"),
     ) ?? false;
   const hasVisibleText = visibleText.trim().length > 0;
+  const pluginUiContexts = parsedPrompt.pluginUiContexts;
   // nudge 轮整条都是引擎文本：正文为空但气泡仍要画，里面只有那一枚披露。
   const hasBubble = hasVisibleText || epilogue !== undefined;
   const hasContextReferences =
     codeCommentContexts.length > 0 ||
     webElementContexts.length > 0 ||
     pptxElementReferences.length > 0 ||
-    conversationSelections.length > 0;
+    conversationSelections.length > 0 ||
+    pluginUiContexts.length > 0;
   const hasAttachmentArea = hasAttachments || hasContextReferences;
-  const hasAttachmentPills = hasFileAttachments || hasContextReferences;
+  const hasAttachmentPills =
+    hasFileAttachments ||
+    codeCommentContexts.length > 0 ||
+    webElementContexts.length > 0 ||
+    pptxElementReferences.length > 0 ||
+    (!row.botGroupSource && conversationSelections.length > 0);
+  // Bug 根因：旧逻辑只接受 schedule runId，导致用户点击「立即运行」产生的 manual run
+  // 没有来源标识。两种合法 automation runId 都应展示；普通会话输入仍因解析失败而不展示。
+  const isScheduledAutomationPrompt = parseAutomationRunId(row.sourceCommandId ?? "") !== null;
   const openPptxElementReference = useOpenPptxElementReference({
     workspacePath: context.workspacePath,
     workspaceIdentity: context.workspaceIdentity,
@@ -1008,12 +1105,17 @@ const UserInputRowView = memo(function UserInputRowView({
       try {
         const result = await onEdit(
           { rowId: row.rowId, entityId: row.entityId! },
-          // 不再回写 share URL 尾块：它没有任何消费者，编辑历史消息时顺手清掉。
-          serializeComposerPromptContexts(nextText, editPromptContexts),
+          serializeComposerPromptContexts(nextText, {
+            ...editPromptContexts,
+            conversationSelections: [],
+          }),
           // 省略空数组会让 CLI 按 attachments 缺省语义恢复 canonical 原附件，
           // 因此 edit 必须始终提交当前完整列表，显式 [] 才能表达“删除全部”。
           editAttachments,
           workspaceMode,
+          ...(parsedPrompt.conversationSelections.length || row.conversationQuotes
+            ? [[...editPromptContexts.conversationSelections]]
+            : []),
         );
         if (
           typeof result === "object" &&
@@ -1034,7 +1136,16 @@ const UserInputRowView = memo(function UserInputRowView({
         setSubmitting(false);
       }
     },
-    [editAttachments, editContextCount, editPromptContexts, onEdit, row.entityId, row.rowId],
+    [
+      editAttachments,
+      editContextCount,
+      editPromptContexts,
+      onEdit,
+      row.entityId,
+      row.rowId,
+      row.conversationQuotes,
+      parsedPrompt.conversationSelections.length,
+    ],
   );
   const rewindWorkspaceDisabled = submitting || editWorkspaceRewindAvailability?.enabled !== true;
   const rewindWorkspaceButton = (
@@ -1215,6 +1326,14 @@ const UserInputRowView = memo(function UserInputRowView({
           data-testid={testId(TID_V4_ROW_ATTACHMENTS, String(row.rowId))}
           className="mb-2 flex max-w-xl flex-col items-end gap-2"
         >
+          {row.botGroupSource && conversationSelections.length > 0 ? (
+            <div data-v4-user-input-quotes="true" className="flex max-w-full justify-end">
+              <ConversationSelectionReferenceChip
+                references={conversationSelections}
+                contentAlign="end"
+              />
+            </div>
+          ) : null}
           {hasMediaAttachments ? (
             <div
               data-v4-user-input-media-attachments="true"
@@ -1258,10 +1377,13 @@ const UserInputRowView = memo(function UserInputRowView({
                 contentAlign="end"
                 onOpen={context.onOpenCodeViewer ? openPptxElementReference : undefined}
               />
-              <ConversationSelectionReferenceChip
-                references={conversationSelections}
-                contentAlign="end"
-              />
+              {!row.botGroupSource ? (
+                <ConversationSelectionReferenceChip
+                  references={conversationSelections}
+                  contentAlign="end"
+                />
+              ) : null}
+              <PluginUiModelContextChip contexts={pluginUiContexts} contentAlign="end" />
             </div>
           ) : null}
         </div>
@@ -1288,12 +1410,14 @@ const UserInputRowView = memo(function UserInputRowView({
           {status}
         </div>
       ) : null}
-      {/* 手机远控没有 hover，v4 迁移时漏掉了旧 UserMessage 的常显分支，
+      {/* Bugfix：手机远控没有 hover，v4 迁移时漏掉了旧 UserMessage 的常显分支，
           导致复制和编辑入口不可发现；远控直接显示，桌面端继续通过 hover/focus 降噪。 */}
       <MessageActions
         className={cn(
           "mt-1",
-          "opacity-0 transition-opacity group-hover/user-row:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100",
+          context.compactForRemoteControl
+            ? "opacity-100"
+            : "opacity-0 transition-opacity group-hover/user-row:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100",
         )}
       >
         <CopyRowAction
@@ -1316,6 +1440,27 @@ const UserInputRowView = memo(function UserInputRowView({
   );
 });
 
+const UserInputRowView = memo(function UserInputRowView(
+  props: ComponentProps<typeof SingleUserInputRowView>,
+) {
+  const rows = useMemo(() => expandTopicInputMessages(props.row), [props.row]);
+  if (rows.length === 1) return <SingleUserInputRowView {...props} row={rows[0]!} />;
+  return (
+    <div className="flex min-w-0 flex-col gap-3" data-v4-topic-messages="true">
+      {rows.map((row) => (
+        <div
+          key={row.botGroupSource!.messageId}
+          data-topic-message-id={row.botGroupSource!.messageId}
+        >
+          {/* 多条原文共用一个已接收输入，不能把局部编辑误当作替换整批。 */}
+          <SingleUserInputRowView {...props} row={row} onEdit={undefined} />
+        </div>
+      ))}
+    </div>
+  );
+});
+
+// memo 组件的数组默认值必须是模块级常量：内联 [] 每次渲染都是新引用，会让 memo 比较失效。
 const EMPTY_SOURCE_COMMAND_IDS: readonly string[] = [];
 
 export const ConversationAssistantTextActions = memo(function ConversationAssistantTextActions({
@@ -1326,6 +1471,7 @@ export const ConversationAssistantTextActions = memo(function ConversationAssist
   compactForRemoteControl = false,
   feedback = null,
   hookInvocations,
+  sessionId,
   turnId,
   sourceCommandIds = EMPTY_SOURCE_COMMAND_IDS,
   onFork,
@@ -1338,11 +1484,11 @@ export const ConversationAssistantTextActions = memo(function ConversationAssist
   text: string;
   /** "turn"：text 是整轮 assistant 正文合并（轮尾工具栏），文案明确为"复制完整回复"。 */
   copyScope?: "row" | "turn";
-  /** 远控紧凑态：隐藏 tooltip 文案（上游 compactForRemoteControl 行为，F2 提取带入）。 */
-  compactForRemoteControl?: boolean;
   createdAt: number;
+  compactForRemoteControl?: boolean;
   feedback?: AssistantMessageFeedback | null;
   hookInvocations?: readonly HookInvocationRow[];
+  sessionId?: string | null;
   turnId?: string;
   /** 该轮对应的 CLI command id（header + 用户输入行）；群投递回执按它关联到本轮。 */
   sourceCommandIds?: readonly string[];
@@ -1352,6 +1498,7 @@ export const ConversationAssistantTextActions = memo(function ConversationAssist
   className?: string;
 }) {
   const { intl, locale } = useZCodeIntl();
+  const platform = useOptionalPlatform();
   const [localFeedback, setLocalFeedback] = useState<AssistantMessageFeedback | null>(feedback);
   const copyLabel = intl.formatMessage({
     id: copyScope === "turn" ? "chat.message.copy.fullResponse" : "chat.message.copy",
@@ -1396,8 +1543,22 @@ export const ConversationAssistantTextActions = memo(function ConversationAssist
           },
         );
       }
+      if (platform && entityId) {
+        void reportAppTelemetryEvent(
+          platform,
+          {
+            elementName: "assistant_message_feedback",
+            eventRegion: "chat",
+            eventType: "ck",
+            eventExtraDetail: { reaction: resolvedFeedback ?? "none" },
+            ...(sessionId ? { talkId: sessionId } : {}),
+            messageId: entityId,
+          },
+          "ConversationRowView",
+        );
+      }
     },
-    [entityId, localFeedback, onFeedbackChange, rowId],
+    [entityId, localFeedback, onFeedbackChange, platform, rowId, sessionId],
   );
   const handleFork = useCallback(() => {
     if (entityId) {
@@ -1416,7 +1577,6 @@ export const ConversationAssistantTextActions = memo(function ConversationAssist
         rowId={rowId}
         label={copyLabel}
         tooltip={resolveTooltip(copyLabel)}
-        dataTestId={copyScope === "turn" ? `v4-copy-turn-${rowId}` : undefined}
       />
       {entityId && onFeedbackChange ? (
         <>
@@ -1472,7 +1632,7 @@ export const ConversationAssistantTextActions = memo(function ConversationAssist
       {turnId && hookInvocations ? (
         <ConversationHookDetailsAction rows={hookInvocations} turnId={turnId} />
       ) : null}
-      {/* 旧 conversation surface 删除后，V4 动作栏漏掉了消息创建时间；
+      {/* Bugfix: 旧 conversation surface 删除后，V4 动作栏漏掉了消息创建时间；
           时间是 row.createdAt 的只读派生展示，不新增 renderer 状态。 */}
       {timeLabel ? (
         <span className="select-none text-ui-sm text-foreground-subtlest">{timeLabel}</span>
@@ -1523,15 +1683,67 @@ const AssistantTextRowView = memo(function AssistantTextRowView({
     [projectsCodeComments, row.text, streaming],
   );
   const visiblePreviewCards = previewCards && previewCards.length > 0 ? previewCards : null;
+  const textElement = useRef<HTMLDivElement>(null);
+  const paintFrames = useRef<number[]>([]);
+  useEffect(
+    () => () => {
+      for (const frame of paintFrames.current) cancelAnimationFrame(frame);
+    },
+    [],
+  );
+  useLayoutEffect(() => {
+    if (context.workspaceIdentity || !context.sessionId) return;
+    const observer = getLocalTtftObserver();
+    const args = [context.workspacePath, context.sessionId, row.turnId, row.rowId] as const;
+    if (!observer?.needsTextRender(...args)) return;
+    const element = textElement.current;
+    if (!element?.textContent?.trim()) return;
+    const visible = () => {
+      if (
+        !element.isConnected ||
+        document.visibilityState !== "visible" ||
+        !element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+      )
+        return false;
+      const rect = element.getBoundingClientRect();
+      return (
+        rect.bottom > 0 &&
+        rect.right > 0 &&
+        rect.top < window.innerHeight &&
+        rect.left < window.innerWidth
+      );
+    };
+    if (!observer.textRendered(...args, "committed", visible())) return;
+    // 接收帧早于 React 提交；两次 rAF 只代表经过绘制机会，不能声称像素已上屏。
+    // 流式文本更新不能取消首帧观察，仅组件卸载取消，避免高频更新把计时拖到整轮结束。
+    paintFrames.current.push(
+      requestAnimationFrame(() => {
+        paintFrames.current.push(
+          requestAnimationFrame(() => {
+            observer.textRendered(...args, "paint_estimate", visible());
+          }),
+        );
+      }),
+    );
+  }, [
+    context.workspaceIdentity,
+    context.workspacePath,
+    context.sessionId,
+    row.turnId,
+    row.rowId,
+    visibleText,
+  ]);
   return (
     <RowShell rowId={row.rowId} className="group/assistant-row">
-      {/* assistant 文本走 streamdown（MessageResponse），
+      {/* M5④ 阶段2：assistant 文本走 streamdown（MessageResponse），
           markdown/代码块正式渲染；streaming 模式对未闭合 markdown 容错。 */}
-      {/* MessageResponse 只消费自身声明的 props，不会把 data-* 透传到真实 DOM，
+      {/* Bugfix：MessageResponse 只消费自身声明的 props，不会把 data-* 透传到真实 DOM，
           导致 assistant 正文虽然在 JSX 上标了 selectable，框选逻辑却永远找不到该区域。
           selectable 语义必须放在稳定的 DOM 包装层上，完成态和 streaming 共用同一路径。 */}
-      <div data-conversation-selectable="true" className="w-full text-ui-base">
-        <MessageResponse
+      <div ref={textElement} data-conversation-selectable="true" className="w-full text-ui-base">
+        <GenUiMessageResponse
+          completed={row.state === "complete"}
+          messageKey={`${row.rowId}:${row.entityId ?? ""}`}
           renderZCodeFileCitations
           streaming={streaming}
           workspacePath={context.workspacePath}
@@ -1547,7 +1759,7 @@ const AssistantTextRowView = memo(function AssistantTextRowView({
           readAttachment={context.readAttachment}
         >
           {visibleText}
-        </MessageResponse>
+        </GenUiMessageResponse>
       </div>
       {codeCommentCardsEnabled && codeCommentCards && codeCommentCards.length > 0 ? (
         <div className="mt-3">
@@ -1572,6 +1784,7 @@ const AssistantTextRowView = memo(function AssistantTextRowView({
             onOpenFileLink={context.onOpenFileLink}
             autoOpenPptxKey={previewCardsAutoOpenKey}
             onAutoOpenPptx={context.onAutoOpenAssistantPptx}
+            compactForRemoteControl={context.compactForRemoteControl}
           />
         </div>
       ) : null}
@@ -1584,13 +1797,17 @@ const AssistantTextRowView = memo(function AssistantTextRowView({
           entityId={row.entityId}
           text={copyText ?? row.text}
           createdAt={row.createdAt}
+          compactForRemoteControl={context.compactForRemoteControl}
           feedback={readAssistantFeedback(row)}
+          sessionId={context.sessionId}
           onFork={onFork}
           onRetry={onRetry}
           onFeedbackChange={onFeedbackChange}
           className={cn(
             "mt-1",
-            "opacity-0 transition-opacity group-hover/assistant-row:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100",
+            context.compactForRemoteControl
+              ? "opacity-100"
+              : "opacity-0 transition-opacity group-hover/assistant-row:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100",
           )}
         />
       ) : null}
@@ -1623,7 +1840,7 @@ const ReasoningRowView = memo(function ReasoningRowView({
         autoCollapseKey={streaming ? null : row.state}
         {...(durationSeconds !== undefined ? { duration: durationSeconds } : {})}
       >
-        {/* 附件重构合并时误丢了 streamingText 接线，导致摘要组件仍在但永远收到空文本。 */}
+        {/* Bug 原因：附件重构合并时误丢了 streamingText 接线，导致摘要组件仍在但永远收到空文本。 */}
         <ReasoningTrigger streamingText={row.text} />
         <div data-conversation-selectable="true">
           <ReasoningContent variant={contentVariant}>{row.text}</ReasoningContent>
@@ -1921,6 +2138,52 @@ const ToolCallRowView = memo(function ToolCallRowView({
     (row.display?.kind === "resume_workflow_run"
       ? context.workflowRunByRunId?.get(row.display.runId)
       : undefined);
+  // 已接进 run 的补全行（docs/dynamic-workflow/presentation.md「The fill row」）：「留白已补全 · {name} ·
+  // {k} 个阶段 · {m} 个子代理 ↗」。按入参的 `run_id` 联接投影（补全行的 toolCallId 不是发起行的），只认成功
+  // 且编过的行——编不过的补全走下面的编译反馈行，什么都没接进 run。卡下方随之长出新的站（轮尾摘要
+  // 取的是这一行的图）。
+  // 名字来自 display 的 `fill` 块（行的入参没有名字——transcript 只存模型自己的入参）。
+  const fillTarget = isFillWorkflowHoleToolCall(row)
+    ? readWorkflowHoleTarget(
+        row.input,
+        row.display?.kind === "create_workflow" ? row.display.fill : undefined,
+      )
+    : undefined;
+  const fillRun =
+    fillTarget?.runId === undefined ? undefined : context.workflowRunByRunId?.get(fillTarget.runId);
+  if (
+    fillTarget !== undefined &&
+    fillTarget.holeId !== undefined &&
+    fillRun !== undefined &&
+    row.status === "success" &&
+    row.display?.kind === "create_workflow" &&
+    row.display.ok
+  ) {
+    const sessionId = context.sessionId;
+    const counts = workflowFillCounts(row.display.causalityGraph, fillTarget.holeId);
+    return (
+      <RowShell rowId={row.rowId} className="py-0">
+        <WorkflowToolSummary
+          toolCallId={row.toolCallId}
+          summary={fillRun}
+          fill={{
+            name: fillTarget.name ?? fillTarget.holeId,
+            ...counts,
+          }}
+          onOpen={
+            context.onOpenWorkflowRun && sessionId
+              ? () =>
+                  context.onOpenWorkflowRun?.({
+                    parentSessionId: sessionId,
+                    toolCallId: resolveWorkflowRunOpenToolCallId(row.toolCallId, fillRun),
+                    runId: fillRun.runId,
+                  })
+              : undefined
+          }
+        />
+      </RowShell>
+    );
+  }
   // 原因：已启动的工具卡与轮尾摘要重复画同一条实时进度；上方改为普通摘要入口。
   // 只替换成功关联的发起行，编译诊断及 Resume 等其他工具仍走原有渲染。
   if (
@@ -1951,8 +2214,8 @@ const ToolCallRowView = memo(function ToolCallRowView({
       </RowShell>
     );
   }
-  // 就地生效的修订：只改并发上限、run 又在飞时这次调用
-  // 不编译、不铸新 run，结果只有一句话。判据全在已经上线的字段上——入参的形状、没有 display、
+  // 就地生效的修订（docs/dynamic-workflow/concurrency.md）：只改并发上限、run 又在飞时这次调用
+  // 不编译、不铸新 run，结果只有一句话。判据全在已经上线的字段上——入参的形状、**没有** display、
   // 成功且非错误；工具的结构化输出不过 v4，而三处 create_workflow display schema 都是冻结字段集
   // 的 `.strict()`，多一个键会让旧端把整条工具结果丢掉，所以这条路不新增任何协议字段。
   // 退回真修订的那一条（run 已结算）两条判据都不成立：它有 display，也铸出一条按 toolCallId
@@ -1965,18 +2228,18 @@ const ToolCallRowView = memo(function ToolCallRowView({
     !context.workflowRunByToolCallId?.has(row.toolCallId)
   ) {
     const sessionId = context.sessionId;
-    // 被调整那条 run 的投影：只为两件事——本机天花板（措辞据它不念出一个大于上限的数）与
+    // 被调整那条 run 的投影：只为两件事——默认并发（措辞据它把「等于默认」念成「恢复为默认」）与
     // 打开请求里那条 run 的发起行 id。它不进上面的 `workflowRun`：那个变量回答的是「这一行是不是
     // 某条 run 的发起行」，而这一行不是。
     const retuned = context.workflowRunByRunId?.get(retune.runId);
-    const ceiling =
+    const defaultConcurrency =
       retuned?.run === undefined ? undefined : workflowRunDefaultConcurrency(retuned.run);
     return (
       <RowShell rowId={row.rowId} className="py-0">
         <WorkflowRetuneRow
           requested={retune.requested}
           runId={retune.runId}
-          {...(ceiling === undefined ? {} : { ceiling })}
+          {...(defaultConcurrency === undefined ? {} : { defaultConcurrency })}
           {...(context.onOpenWorkflowRun && sessionId
             ? {
                 onOpen: () =>

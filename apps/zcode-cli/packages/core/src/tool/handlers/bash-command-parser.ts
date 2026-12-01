@@ -1,5 +1,3 @@
-// Modified by ZCode: 本地修改（非整文件搬运）——F3 guarded 模式按上游 aac47556 的 4 点 diff 合并
-// （AST 解析管道补齐；CE 解析器为上游严格子集）。其余行为与 CE 原有实现一致。
 import { parse } from "unbash";
 import { unwrapCommand } from "./guarded/wrappers.js";
 import { commandBasename, literalPosixWord, type CommandWord } from "./guarded/word.js";

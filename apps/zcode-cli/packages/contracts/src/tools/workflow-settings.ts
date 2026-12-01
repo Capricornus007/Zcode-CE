@@ -1,4 +1,3 @@
-// Modified by ZCode: ported from zai-org/ZCode v3.15.1 (aac47556, Apache-2.0) for CE 3.15.1-ce.1.
 // ============================================================
 // 确认窗里可调的两项 run 设置（CreateWorkflow / AmendWorkflow 共用）
 // ============================================================
@@ -9,7 +8,7 @@
 //     你在窗里改的值」以及本机天花板。
 //   - `WorkflowSettingsAdjustmentSchema`：用户按 Allow 时应答 `content` 里带回来的改动。
 //
-// 回填块走入参通道而不是 `create_workflow` display：display 的字段集是冻结的（见
+// 回填块走**入参通道**而不是 `create_workflow` display：display 的字段集是冻结的（见
 // tool-result-metadata.ts 上的警告），多一个键会让严格解析它的客户端把整块连图一起丢掉；入参通道对
 // 每个客户端版本都没有 schema。旧客户端不认这块就照旧画纯文本条件行，旧 agent 不写这块，新客户端
 // 也就不提供一个它会丢掉的改动。
@@ -66,7 +65,7 @@ export type WorkflowModelBindings = z.infer<typeof WorkflowModelBindingsSchema>;
  * `null` = 回到默认（会话模型 / 默认并发），值 = 设定——与 `AmendWorkflow` 模型面的三态逐字同规，
  * 所以 agent 侧只有一套解析。
  *
- * 刻意不 strict：应答来自客户端，broker 只取认得的两个键、丢掉其余，而不是因为一个它不认识的
+ * 刻意**不** strict：应答来自客户端，broker 只取认得的两个键、丢掉其余，而不是因为一个它不认识的
  * 键就把用户的两项改动一起作废。
  */
 export const WorkflowSettingsAdjustmentSchema = z.object({

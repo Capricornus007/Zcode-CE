@@ -1,4 +1,6 @@
 export { basename, join, resolve as resolvePath } from "node:path";
+// CE 线增量⑧：compact 指令合并器（compact-active 降准警告链消费）。
+export { mergeCompactInstructions } from "../compact/policy.js";
 import {
   createChildTraceContext as createContractChildTraceContext,
   traceContextToLogContext as contractTraceContextToLogContext,
@@ -20,6 +22,7 @@ export function createChildTraceContext(
   options: {
     queryId?: ContractQueryId;
     sessionId?: ContractSessionId;
+    rootSessionId?: ContractSessionId;
     turnId?: ContractTurnId;
     attributes?: Record<string, string | number | boolean>;
   } = {},
@@ -64,6 +67,7 @@ export {
   createToolCallId,
   createTurnId,
   createUnsupportedModelInputMediaText,
+  getModelUsageContextTokens,
   getModelUsageTotalTokens,
   getCurrentTraceContext,
   getCurrentModelInvocationContext,
@@ -116,6 +120,7 @@ export type {
   AttachmentStorageMetadata,
   AutomationPort,
   OffPeakPort,
+  TopicResourcePort,
   BackgroundExecutionSnapshot,
   BackgroundTaskCancelResult,
   BackgroundTaskInfo,
@@ -321,5 +326,3 @@ export {
 } from "../subagent/index.js";
 export type { AgentProfile, ExploreSubagentRuntimeRequest } from "../subagent/index.js";
 export { registerMcpTools } from "../mcp/index.js";
-export type { RegisterMcpToolsResult } from "../mcp/index.js";
-export { buildDisabledMcpToolsByServer, isMcpToolDisabled } from "../mcp/tool-disabled.js";

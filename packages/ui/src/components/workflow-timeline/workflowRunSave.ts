@@ -5,8 +5,8 @@
 import type { ZCodeSavedWorkflowScope } from "@zcode/shared";
 
 /**
- * 名字的合法形状，与 agent 侧 `isValidSavedWorkflowName`（@zcode/contracts）逐字相同。
- * 这里再写一遍不是重复实现而是前置回声：用户每敲一个字符都要知道这个名字能不能当文件名，
+ * 名字的合法形状，与 agent 侧 `isValidSavedWorkflowName`（@zcode/contracts）**逐字相同**。
+ * 这里再写一遍不是重复实现而是**前置回声**：用户每敲一个字符都要知道这个名字能不能当文件名，
  * 而那条规则本身（字符集 + 长度 + 不是 `.` / `..`）是路径穿越的防线，两侧都不能松。
  * 真正的裁决仍在 agent：这里只负责在点下去之前就把话说清楚。
  */
@@ -21,7 +21,7 @@ export function isValidSavedWorkflowNameText(name: string): boolean {
 
 /**
  * 落点预览。项目档写相对路径（用户在自己的仓库里看到的就是它），全局档写 `~` 开头的家目录路径
- * ——那是 agent 机器的家目录，远程项目因此根本不给全局档这个选项。
+ * ——那是 **agent 机器**的家目录，远程项目因此根本不给全局档这个选项。
  */
 export function savedWorkflowPathPreview(scope: ZCodeSavedWorkflowScope, name: string): string {
   const file = `${name}.dwf.ts`;
@@ -37,7 +37,7 @@ export interface WorkflowSaveDraft {
 /**
  * 弹层打开那一刻的草稿。
  *
- * 名字只在 run 名本身就满足文件名规则时预填：run 名是模型用用户的语言起的标签
+ * 名字只在 run 名**本身**就满足文件名规则时预填：run 名是模型用用户的语言起的标签
  * （「PR 分层评审 · 安全 / 性能 / 架构」），把它塞进名字框只会得到一个必然报错的值。
  * 说明则反过来预填 run 名——它正是「这个工作流是做什么的」的一句话，而中枢的卡片上要的就是这句。
  */
@@ -61,8 +61,8 @@ function isZh(locale: string): boolean {
  * 「让 ZCode 帮我提炼保存」发出去的那条用户消息（docs/dynamic-workflow/transcript-and-notifications.md
  * 「The message the lead sends」）。与中枢的「提升为全局」同一条先例：GUI 写、自动发、用户不再确认。
  *
- * 三件事必须在消息里：提炼而不是照抄（否则这条路径与「直接保存」没有分别）、用户已经填好的
- * 那几个字段、以及 `run_id`——它是这次 run 与模型另起名字存下的那份定义之间仅有的持久联系
+ * 三件事必须在消息里：**提炼**而不是照抄（否则这条路径与「直接保存」没有分别）、用户已经填好的
+ * 那几个字段、以及 `run_id`——它是这次 run 与模型另起名字存下的那份定义之间**仅有的**持久联系
  * （launch.md「`SaveWorkflow`」）。脚本不进消息：模型手上就有发起这次 run 的调用。
  */
 export function buildWorkflowSaveRequestPrompt(input: {

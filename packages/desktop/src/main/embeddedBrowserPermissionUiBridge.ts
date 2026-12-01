@@ -1,4 +1,3 @@
-// Modified by ZCode: 搬自上游 zai-org/ZCode aac47556 (Apache-2.0)；内置浏览器权限治理(F9),与上游一致,仅随本仓 shared 通道名。
 import { randomUUID } from "node:crypto";
 import { BrowserWindow, desktopCapturer, ipcMain, webContents } from "electron";
 import {

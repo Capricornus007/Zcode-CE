@@ -50,6 +50,8 @@ export type IRawResponse =
         details?: unknown;
         taskId?: unknown;
         traceId?: unknown;
+        retryable?: unknown;
+        profileId?: unknown;
       };
     }
   | { type: ResponseType.PromiseErrorObj; id: number; data: any }

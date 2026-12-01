@@ -13,7 +13,7 @@ import { workflowRunQuestionWaitedLabel } from "@/app-shell/workflowRunQuestions
  *   run 在场且已 filled → 「留白已补全」；
  *   run 不在投影里（`holes` 缺席）→ 中性的「工作流留白」。
  * 主文本 `· <run 名> · <留白名>` 加类型徽标；展开体是提示全文、它站在哪两站之间、须返回什么、草稿
- * 路径、等了多久、run 链接。永不 shimmer：留白等的是主代理，不是工作。体不引用补全代码——那在相邻
+ * 路径、等了多久、run 链接。**永不 shimmer**：留白等的是主代理，不是工作。体不引用补全代码——那在相邻
  * 的 FillWorkflowHole 工具卡上。
  */
 export type WorkflowHoleNotification = Extract<WorkflowNotificationMeta, { kind: "hole" }>;

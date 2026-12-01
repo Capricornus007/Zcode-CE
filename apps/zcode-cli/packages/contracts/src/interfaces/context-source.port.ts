@@ -105,6 +105,17 @@ export interface ContextSourceResolveOptions {
 }
 
 export interface ContextSourcePort {
+  // 只读当前宿主环境，不重新加载指令、Skills 或会话起始 Git 详情。
+  resolveEnvironment(
+    request: Pick<ContextSourceRequest, "workingDirectory" | "effectiveShellDisplayName" | "trace">,
+    options?: ContextSourceResolveOptions,
+  ): Promise<EnvInfo>;
+  // 只读当前目录的 Git 会话上下文。每个上下文窗口只决定一次：请求前历史中既没有 session_context
+  // 也没有 date 时，或 compaction 的保留段没有 session_context 时调用。
+  resolveGitContext(
+    request: Pick<ContextSourceRequest, "workingDirectory" | "trace">,
+    options?: ContextSourceResolveOptions,
+  ): Promise<GitContext>;
   resolveContextSources(
     request: ContextSourceRequest,
     options?: ContextSourceResolveOptions,

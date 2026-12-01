@@ -9,9 +9,15 @@ import {
   createRuntimeUserEntry,
   type RuntimeMessageEntry,
 } from "../../agent/message-history.js";
+import {
+  createProviderToolRoundEntries,
+  hasProviderToolRoundContent,
+  providerToolRoundsCompactGroupKey,
+  withCompactGroupKey,
+} from "../provider-tool-rounds/contract.js";
 import type { RegularTurnLoopState, TurnRequestState } from "./turn-loop-state.js";
 
-const OUTPUT_TOKEN_CONTINUE_PROMPT =
+export const OUTPUT_TOKEN_CONTINUE_PROMPT =
   "Output token limit hit. Resume directly — no apology, no recap of what you were doing. Pick up mid-thought if that is where the cut happened. Break remaining work into smaller pieces.";
 
 export const OUTPUT_TOKEN_LIMIT_ERROR_MESSAGE =
@@ -129,7 +135,7 @@ export function commitAssistantToTurnRequest(
     return entries.length > 0;
   }
   const reasoning = result.reasoning?.filter(hasAssistantReasoningContent);
-  const hasAssistantContent =
+  const hasFinalRoundContent =
     state.modelResponse.length > 0 || (reasoning?.length ?? 0) > 0 || (toolCalls?.length ?? 0) > 0;
   if (!hasAssistantContent) return false;
   commitTurnRequestEntries(runtime, state.turnRequestState, [
@@ -140,7 +146,7 @@ export function commitAssistantToTurnRequest(
       modelRef,
       toTokenUsageInfo(result.usage),
     ),
-  ]);
+  );
   return true;
 }
 

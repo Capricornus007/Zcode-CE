@@ -1,4 +1,3 @@
-// Modified by ZCode: 搬自上游 zai-org/ZCode aac47556 (Apache-2.0);插件 UI 沙箱(F5),与上游一致,仅随本仓 shared/构建入口路径调整。
 /**
  * 受信 relay shell 的纯逻辑：不解析、不缓冲协议消息，只在宿主 MessagePort 与插件 iframe 之间原样转发 JSON-RPC。
  * 协议状态（握手、超时、teardown）全部在宿主 renderer 的官方 AppBridge 里；DOM 接线在 main.ts。

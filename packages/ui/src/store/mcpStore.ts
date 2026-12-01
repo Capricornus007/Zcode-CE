@@ -65,6 +65,7 @@ interface McpStoreState {
   statusSnapshots: Record<string, ZCodeMcpServerStatusSnapshot>;
   currentProjectPath: string;
   currentWorkspaceIdentity?: string;
+  currentAuthorityKey?: string;
   enabledStates: Record<string, boolean>;
   deletedPreloadMcpServers: Set<string>;
   isConfigLoaded: boolean;
@@ -73,11 +74,13 @@ interface McpStoreState {
   loadMcpFromUserDirectory: (
     directoryService?: McpDirectoryService | null,
     workspaceIdentity?: string,
+    authorityKey?: string,
   ) => Promise<boolean>;
   ensureLoadedForWorkspace: (
     workspacePath?: string,
     directoryService?: McpDirectoryService | null,
     workspaceIdentity?: string,
+    authorityKey?: string,
   ) => Promise<boolean>;
   saveConfig: () => void;
   addMcpServer: (name: string, config: McpServerConfig) => void;
@@ -99,6 +102,18 @@ interface McpStoreState {
   addZCodeAgentMcpServer: (name: string, config: McpServerConfig, projectPath?: string) => void;
   updateZCodeAgentMcpServer: (name: string, config: McpServerConfig, projectPath?: string) => void;
   deleteZCodeAgentMcpServer: (name: string, projectPath?: string) => void;
+  addClaudeCliMcpServer: (name: string, config: McpServerConfig, projectPath?: string) => void;
+  updateClaudeCliMcpServer: (name: string, config: McpServerConfig, projectPath?: string) => void;
+  deleteClaudeCliMcpServer: (name: string, projectPath?: string) => void;
+  addGeminiCliMcpServer: (name: string, config: McpServerConfig, projectPath?: string) => void;
+  updateGeminiCliMcpServer: (name: string, config: McpServerConfig, projectPath?: string) => void;
+  deleteGeminiCliMcpServer: (name: string, projectPath?: string) => void;
+  addCodexCliMcpServer: (name: string, config: McpServerConfig, projectPath?: string) => void;
+  updateCodexCliMcpServer: (name: string, config: McpServerConfig, projectPath?: string) => void;
+  deleteCodexCliMcpServer: (name: string, projectPath?: string) => void;
+  addOpenCodeMcpServer: (name: string, config: McpServerConfig, projectPath?: string) => void;
+  updateOpenCodeMcpServer: (name: string, config: McpServerConfig, projectPath?: string) => void;
+  deleteOpenCodeMcpServer: (name: string, projectPath?: string) => void;
   toggleServer: (id: string, enabled: boolean) => Promise<void>;
   updateServerStatus: (
     id: string,
@@ -122,6 +137,7 @@ interface McpStoreState {
     path: string,
     workspaceIdentity?: string,
     directoryService?: McpDirectoryService | null,
+    authorityKey?: string,
   ) => void;
   getEnabledMcpServersForZCode: (provider: string) => ZCodeAgentMcpServer[];
   checkAllServerStatus: (
@@ -244,6 +260,7 @@ export const useMcpStore = create<McpStoreState>((set, get) => {
     statusSnapshots: {},
     currentProjectPath: "",
     currentWorkspaceIdentity: undefined,
+    currentAuthorityKey: undefined,
     enabledStates: {},
     deletedPreloadMcpServers: new Set(),
     isConfigLoaded: false,
@@ -267,14 +284,15 @@ export const useMcpStore = create<McpStoreState>((set, get) => {
       });
     },
 
-    loadMcpFromUserDirectory: async (directoryService, workspaceIdentity) => {
+    loadMcpFromUserDirectory: async (directoryService, workspaceIdentity, authorityKey) => {
       if (typeof window === "undefined") {
         return false;
       }
 
       const requestWorkspacePath = get().currentProjectPath || undefined;
       const requestWorkspaceIdentity = workspaceIdentity ?? get().currentWorkspaceIdentity;
-      const requestWorkspaceKey = requestWorkspaceIdentity?.trim() || requestWorkspacePath || "";
+      const requestAuthorityKey = authorityKey ?? get().currentAuthorityKey;
+      const requestWorkspaceKey = `${requestAuthorityKey?.trim() || "workspace"}\0${requestWorkspaceIdentity?.trim() || requestWorkspacePath || ""}`;
       if (loadMcpPromise && loadMcpWorkspaceKey === requestWorkspaceKey) {
         return await loadMcpPromise;
       }
@@ -284,7 +302,8 @@ export const useMcpStore = create<McpStoreState>((set, get) => {
 
       const latestWorkspacePath = get().currentProjectPath || undefined;
       const latestWorkspaceIdentity = get().currentWorkspaceIdentity;
-      const latestWorkspaceKey = latestWorkspaceIdentity?.trim() || latestWorkspacePath || "";
+      const latestAuthorityKey = get().currentAuthorityKey;
+      const latestWorkspaceKey = `${latestAuthorityKey?.trim() || "workspace"}\0${latestWorkspaceIdentity?.trim() || latestWorkspacePath || ""}`;
       if (latestWorkspaceKey !== requestWorkspaceKey) {
         // 该调用等待上一轮 load 时已从 B 切到 C；B 调用持有的 remote
         // directoryService 不得继续读取 C，交给 C 自己发起的 ensure/load 调用处理。
@@ -319,8 +338,7 @@ export const useMcpStore = create<McpStoreState>((set, get) => {
             );
           }
           const currentState = get();
-          const currentWorkspaceKey =
-            currentState.currentWorkspaceIdentity?.trim() || currentState.currentProjectPath;
+          const currentWorkspaceKey = `${currentState.currentAuthorityKey?.trim() || "workspace"}\0${currentState.currentWorkspaceIdentity?.trim() || currentState.currentProjectPath}`;
           if (currentWorkspaceKey !== latestWorkspaceKey) {
             // workspace A 的异步目录读取可能晚于切换到 B 才返回；
             // 旧结果包含 env/header/OAuth secret，不能写回共享 store 后被 B 的 Agent 消费。
@@ -346,25 +364,37 @@ export const useMcpStore = create<McpStoreState>((set, get) => {
       return await loadMcpPromise;
     },
 
-    ensureLoadedForWorkspace: async (workspacePath, directoryService, workspaceIdentity) => {
+    ensureLoadedForWorkspace: async (
+      workspacePath,
+      directoryService,
+      workspaceIdentity,
+      authorityKey,
+    ) => {
       if (!get().isConfigLoaded) {
         get().loadConfig();
       }
 
       const normalizedWorkspacePath = workspacePath ?? "";
       const normalizedWorkspaceIdentity = workspaceIdentity?.trim() || undefined;
+      const normalizedAuthorityKey = authorityKey?.trim() || undefined;
       if (
         normalizedWorkspacePath !== get().currentProjectPath ||
-        normalizedWorkspaceIdentity !== get().currentWorkspaceIdentity
+        normalizedWorkspaceIdentity !== get().currentWorkspaceIdentity ||
+        normalizedAuthorityKey !== get().currentAuthorityKey
       ) {
         get().setCurrentProjectPath(
           normalizedWorkspacePath,
           normalizedWorkspaceIdentity,
           directoryService,
+          normalizedAuthorityKey,
         );
       }
 
-      return await get().loadMcpFromUserDirectory(directoryService, normalizedWorkspaceIdentity);
+      return await get().loadMcpFromUserDirectory(
+        directoryService,
+        normalizedWorkspaceIdentity,
+        normalizedAuthorityKey,
+      );
     },
 
     saveConfig: () => {
@@ -392,7 +422,7 @@ export const useMcpStore = create<McpStoreState>((set, get) => {
     updateScopedMcpServer: async (source, name, config, projectPath) => {
       invalidateStatusListRequests();
       const targetSource: CliMcpSource = source === "mcp" ? "zcodeagentmcp" : source;
-      // 本地状态变化会驱动健康状态刷新，必须在磁盘配置更新后发生。
+      // 修复原因同新增：本地状态变化会驱动健康状态刷新，必须在磁盘配置更新后发生。
       await persistScopedChange(targetSource, {
         action: "upsert",
         source: targetSource,
@@ -424,6 +454,30 @@ export const useMcpStore = create<McpStoreState>((set, get) => {
         }),
       );
     },
+    addClaudeCliMcpServer: (name, config, projectPath) =>
+      get().addScopedMcpServer("claudeclimcp", name, config, projectPath),
+    updateClaudeCliMcpServer: (name, config, projectPath) =>
+      get().updateScopedMcpServer("claudeclimcp", name, config, projectPath),
+    deleteClaudeCliMcpServer: (name, projectPath) =>
+      get().deleteScopedMcpServer("claudeclimcp", name, projectPath),
+    addGeminiCliMcpServer: (name, config, projectPath) =>
+      get().addScopedMcpServer("geminiclimcp", name, config, projectPath),
+    updateGeminiCliMcpServer: (name, config, projectPath) =>
+      get().updateScopedMcpServer("geminiclimcp", name, config, projectPath),
+    deleteGeminiCliMcpServer: (name, projectPath) =>
+      get().deleteScopedMcpServer("geminiclimcp", name, projectPath),
+    addCodexCliMcpServer: (name, config, projectPath) =>
+      get().addScopedMcpServer("codexclimcp", name, config, projectPath),
+    updateCodexCliMcpServer: (name, config, projectPath) =>
+      get().updateScopedMcpServer("codexclimcp", name, config, projectPath),
+    deleteCodexCliMcpServer: (name, projectPath) =>
+      get().deleteScopedMcpServer("codexclimcp", name, projectPath),
+    addOpenCodeMcpServer: (name, config, projectPath) =>
+      get().addScopedMcpServer("opencodemcp", name, config, projectPath),
+    updateOpenCodeMcpServer: (name, config, projectPath) =>
+      get().updateScopedMcpServer("opencodemcp", name, config, projectPath),
+    deleteOpenCodeMcpServer: (name, projectPath) =>
+      get().deleteScopedMcpServer("opencodemcp", name, projectPath),
     addZCodeAgentMcpServer: (name, config, projectPath) =>
       get().addScopedMcpServer("zcodeagentmcp", name, config, projectPath),
     updateZCodeAgentMcpServer: (name, config, projectPath) =>
@@ -555,7 +609,7 @@ export const useMcpStore = create<McpStoreState>((set, get) => {
         return {
           statusSnapshots: nextStatusSnapshots,
           servers: mergeMcpServerStatusSnapshots(state.servers, nextStatusSnapshots, {
-            // OAuth 轮询的 status-only 响应可能只包含 pending 子集。
+            // Bugfix：OAuth 轮询的 status-only 响应可能只包含 pending 子集。
             // 缺失项不能按全量 mcp/list 处理，否则会把其他 MCP 误标为 agent 未返回。
             markMissingConnectingAsError: mode !== "status",
           }),
@@ -565,12 +619,13 @@ export const useMcpStore = create<McpStoreState>((set, get) => {
 
     getServer: (id) => get().servers.find((s) => s.id === id),
 
-    setCurrentProjectPath: (path, workspaceIdentity, directoryService) => {
+    setCurrentProjectPath: (path, workspaceIdentity, directoryService, authorityKey) => {
       invalidateStatusListRequests();
       const {
         config,
         currentProjectPath,
         currentWorkspaceIdentity,
+        currentAuthorityKey,
         deletedPreloadMcpServers,
         enabledStates,
         isConfigLoaded,
@@ -578,12 +633,16 @@ export const useMcpStore = create<McpStoreState>((set, get) => {
         servers,
       } = get();
       const normalizedWorkspaceIdentity = workspaceIdentity?.trim() || undefined;
+      const normalizedAuthorityKey = authorityKey?.trim() || undefined;
       const workspaceChanged =
-        path !== currentProjectPath || normalizedWorkspaceIdentity !== currentWorkspaceIdentity;
+        path !== currentProjectPath ||
+        normalizedWorkspaceIdentity !== currentWorkspaceIdentity ||
+        normalizedAuthorityKey !== currentAuthorityKey;
       const nextNativeServers = workspaceChanged ? [] : nativeServers;
       set({
         currentProjectPath: path,
         currentWorkspaceIdentity: normalizedWorkspaceIdentity,
+        currentAuthorityKey: normalizedAuthorityKey,
         nativeServers: nextNativeServers,
         statusSnapshots: {},
         servers: buildServerList(
@@ -597,7 +656,11 @@ export const useMcpStore = create<McpStoreState>((set, get) => {
       if (isConfigLoaded && workspaceChanged) {
         // 切换到远程 workspace 后配置加载是异步的；等待期间必须先清空 A 的
         // user-level MCP，不能把其 env/header/OAuth clientSecret 暂存为 B 的可发送配置。
-        void get().loadMcpFromUserDirectory(directoryService, normalizedWorkspaceIdentity);
+        void get().loadMcpFromUserDirectory(
+          directoryService,
+          normalizedWorkspaceIdentity,
+          normalizedAuthorityKey,
+        );
       }
     },
 

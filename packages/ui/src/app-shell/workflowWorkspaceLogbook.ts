@@ -2,10 +2,9 @@
 // 脚本 transcript 的「日志簿」形态：将卡片组织为章节（阶段）、时间标尺和命令输出尾部。
 // 无 React、无 DOM、无取数。
 // ============================================================
-// 章节按执行顺序切：连续同一阶段的卡是一章，再次进入同一阶段是新的一章、轮次 +1——
+// 章节按**执行顺序**切：连续同一阶段的卡是一章，再次进入同一阶段是新的一章、轮次 +1——
 // 与侧板脊线的 ⟳n 同一口径（进入次数），而不是某个站点被调用的次数。
 
-// Modified by ZCode: F6 A-prime(task-22) —— 采用上游 3.15.1 版后做了代码级 reconcile(见 task-22 提交), Apache-2.0。
 import type { PhaseNaming } from "@/components/workflow-graph/phase-name.js";
 import type { WorkspaceCardModel } from "@/app-shell/workflowWorkspaceTranscript.js";
 
@@ -108,7 +107,7 @@ interface PeekLine {
   error: boolean;
 }
 
-function isErrorLine(line: string): boolean {
+export function isErrorLine(line: string): boolean {
   const trimmed = line.trim();
   return /^([×✗✖]|x\s|FAIL\b|ERR(OR)?\b|Error\b|error:)/i.test(trimmed) || /Error:/.test(trimmed);
 }
@@ -137,4 +136,9 @@ export function rememberedOpen(key: string): boolean {
 
 export function setRememberedOpen(key: string, open: boolean): void {
   openState.set(key, open);
+}
+
+/** 测试用：清空展开态记忆。 */
+export function resetWorkspaceEntryOpenState(): void {
+  openState.clear();
 }

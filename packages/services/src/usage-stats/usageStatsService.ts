@@ -3,8 +3,8 @@ import type {
   AppUsageRequest,
   AppUsageSnapshot,
   CodingPlanUsageRequest,
-  CodingPlanRegularTpsRequest,
   CodingPlanUsageSnapshot,
+  CodingPlanRegularTpsRequest,
   CodingPlanResetOpportunityRequest,
   CodingPlanResetOpportunityResult,
   CodingPlanResetScopeRequest,
@@ -48,12 +48,11 @@ interface UsageStatsServiceDependencies {
   officialMcpCredentialSource?: OfficialMcpCredentialSource;
 }
 
+const CODING_PLAN_REGULAR_TPS_CACHE_MS = 5 * 60_000;
+
 function isCodingPlanProviderId(providerId: string | undefined): boolean {
   return Boolean(providerId && isCodingPlanModelProviderId(providerId));
 }
-
-// Modified by ZCode: 增量自上游 aac47556——Highspeed 常规 TPS 读数的缓存时长。
-const CODING_PLAN_REGULAR_TPS_CACHE_MS = 5 * 60_000;
 
 export function createUsageStatsService(
   dependencies: UsageStatsServiceDependencies,
@@ -68,9 +67,6 @@ export function createUsageStatsService(
       ? { officialMcpCredentialSource: dependencies.officialMcpCredentialSource }
       : {}),
   });
-
-  // Modified by ZCode: 增量自上游 aac47556——Highspeed 常规 TPS 的短缓存 + in-flight 去重，
-  // 避免同一 provider/账号在面板刷新时重复打 monitor。
   const regularTpsCache = new Map<string, { expiresAt: number; value: number | undefined }>();
   const regularTpsInFlight = new Map<string, Promise<number | undefined>>();
 

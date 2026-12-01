@@ -42,18 +42,18 @@ import { useZCodeIntl } from "@/i18n/IntlProvider.js";
  * 运行详情页的脊线：卡上的横向时间线在
  * 这里竖着读。一根轨道从上到下贴着左缘，阶段是轨道上的灯，轨道的墨迹随控制流经过而变深、在进入
  * 正在运行的阶段那一段行进；子代理是挂在灯右侧、拉满本列的药丸（与卡上同一枚），升级问题挂在
- * 提问者那一行下面，再退一步。不画回边：那是卡的事，节头上的 `⟳ n` 已经说了这站跑过几轮。
+ * 提问者那一行下面，再退一步。**不画回边**：那是卡的事，节头上的 `⟳ n` 已经说了这站跑过几轮。
  *
  * 轨道段与灯的墨迹、状态都读 `buildWorkflowTimeline` 的同一个模型（不变式 1：一个模型，三处
  * 消费）。轨道段只在模型有 `rails` 的相邻两站之间画——与卡同一条规则，相邻无边留空。
  *
- * 并行的阶段（模型的带）在这里读作提交图：分支轨道在主轨右边，灯落在自己的轨道上，而节头、
+ * 并行的阶段（模型的**带**）在这里读作提交图：分支轨道在主轨右边，灯落在自己的轨道上，而节头、
  * 药丸与问题一律从同一条文字列起（`39 + gutter`）——轨道与文字不共用一列。分叉与汇合各占两节
  * 之间的一行接头，只在前驱 / 汇合站存在时才有。每一节要画哪些竖轨、哪里挂接头由
- * `workflowRunSpine.ts` 算好，这里只照着摆。不画回边（同上）。
+ * `workflowRunSpine.ts` 算好，这里只照着摆。**不画回边**（同上）。
  *
  * 折起的阶段在节头带一串头像（至多 3 枚 + `+n`）：折叠不能让「谁在这一站」不可见。
- * 正在运行的阶段自己展开：每一个正在跑的站都开（带里两条轨道可以同时在跑），已展开的不动。
+ * 正在运行的阶段自己展开：**每一个**正在跑的站都开（带里两条轨道可以同时在跑），已展开的不动。
  *
  * 参与者过了阈值的站是名册（追记「阶段名册」、「一扇门与一卷名单」）：钉 5 枚药丸（asking → running →
  * failed → 补位），第六枚是门（关着带其余人的计数行），门后是其余人的名单——每人一次、按状态分组、
@@ -103,7 +103,7 @@ export const WorkflowRunPhaseList = memo(function WorkflowRunPhaseList({
   const format = intl.formatMessage.bind(intl);
   // persona 点名了模型的子代理：行尾说模型名，tooltip 带规范串（presentation.md「The spine」）。
   const actorModels = useWorkflowActorModelLabels(run?.actors, subagentModelProviderName);
-  // 正在运行的站自己展开——带里两条轨道可以同时在跑，每一个都要开，不只最右那个。
+  // 正在运行的站自己展开——带里两条轨道可以同时在跑，**每一个**都要开，不只最右那个。
   // 用一个稳定的键记住这一组 id：投影每动一次模型都换身份，但这一组通常不变。
   const runningKey = model.stations
     .filter((station) => station.status === "running")
@@ -172,7 +172,7 @@ export const WorkflowRunPhaseList = memo(function WorkflowRunPhaseList({
     head.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
   }, [landed]);
 
-  // 等待时长要自己走：一个在等答案（或等补全）的 run 恰恰不发事件。定时器只在有人在等时存在。
+  // 等待时长要自己走：一个在等答案（或等补全）的 run **恰恰不发事件**。定时器只在有人在等时存在。
   const [now, setNow] = useState(() => Date.now());
   const hasQuestions =
     pendingQuestions.length > 0 ||

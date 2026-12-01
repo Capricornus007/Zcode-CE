@@ -55,7 +55,7 @@ export type ZCodeAgentSaveSavedWorkflowFromRunParams = ZCodeAgentWorkspaceTarget
   runId: string;
   name: string;
   meta: ZCodeSavedWorkflowMeta;
-  /** 缺省 project。 */
+  /** 缺省 `project`。 */
   scope?: ZCodeSavedWorkflowScope;
   /** 只有在已经把覆盖警告摆给用户看过之后才传 true。 */
   overwrite?: boolean;

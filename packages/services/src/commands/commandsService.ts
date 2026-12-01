@@ -132,7 +132,8 @@ function readCommandEnabledOverrides(config: Record<string, unknown>): Map<strin
   return overrides;
 }
 
-async function readCommandEnabledOverridesFromUserConfig(): Promise<Map<string, boolean>> {
+/** 键为命令文件的绝对路径；数据同步列表也复用这份读取（只读展示，config.json 损坏时视为全部启用）。 */
+export async function readCommandEnabledOverridesFromUserConfig(): Promise<Map<string, boolean>> {
   return readCommandEnabledOverrides(await readUserCliConfig());
 }
 
@@ -160,6 +161,18 @@ function setCommandEnabledOverride(
     delete nextConfig.command;
   }
   return nextConfig;
+}
+
+/** 一次写入多条启用覆盖（数据同步新建命令时使用），写入路径与 setCommandEnabled 相同。 */
+export async function setUserCommandEnabledOverrides(
+  entries: ReadonlyArray<{ filePath: string; enabled: boolean }>,
+): Promise<void> {
+  await updateUserCliConfig((config) =>
+    entries.reduce(
+      (next, entry) => setCommandEnabledOverride(next, entry.filePath, entry.enabled),
+      config,
+    ),
+  );
 }
 
 interface PluginConfigSummary {

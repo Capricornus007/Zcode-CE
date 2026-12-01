@@ -13,6 +13,12 @@ import { CircleCheck, RotateCcw, TriangleAlert } from "lucide-react";
 import {
   AUTOMATION_CREATE_LIMIT,
   BUILTIN_MODEL_PROVIDER_IDS,
+  isAutomationCreateLimitError,
+  resolveWorkspaceKey,
+  type ZCodeAutomation,
+  type ZCodeOffPeakTask,
+} from "@zcode/shared";
+import {
   TID_AUTOMATION_ACTION_DELETE,
   TID_AUTOMATION_ACTION_TOGGLE,
   TID_AUTOMATION_CARD,
@@ -21,11 +27,7 @@ import {
   TID_AUTOMATIONS_STATUS_FILTER,
   TID_OFFPEAK_CREATE_BUTTON,
   TID_OFFPEAK_TAB,
-  isAutomationCreateLimitError,
-  resolveWorkspaceKey,
-  type ZCodeAutomation,
-  type ZCodeOffPeakTask,
-} from "@zcode/shared";
+} from "@zcode/shared/test-ids";
 import { Button } from "@/components/ui/button.js";
 import {
   DropdownMenu,
@@ -67,7 +69,11 @@ import {
   useOffPeakTaskStore,
   type OffPeakCreateDraft,
 } from "@/store/offPeakTaskStore.js";
-// 上报已移除（P1）：offPeakTelemetry 模块已删除，off-peak 创建改为直接调用业务函数。
+import {
+  createAndReportOffPeakTask,
+  freezeOffPeakCreateTelemetrySnapshot,
+  reportOffPeakCreateResult,
+} from "@/lib/offPeakTelemetry.js";
 import { OffPeakTaskList } from "@/settings/OffPeakTaskList.js";
 import { OffPeakTemplateIcon } from "@/settings/OffPeakTemplateIcon.js";
 import { OffPeakEditView, type OffPeakEditSubmit } from "@/settings/OffPeakEditView.js";
@@ -107,7 +113,11 @@ import {
   type AutomationTabState,
 } from "@/settings/automationStatusFilter.js";
 import { isRemoteAutomationWorkspace } from "@/hooks/useAutomationProjectOptions.js";
-// 上报已移除（P1）：automationTelemetry 模块已删除。
+import {
+  reportAutomationActionClick,
+  reportAutomationCreateResult,
+  resolveAutomationSelectionTelemetry,
+} from "@/lib/automationTelemetry.js";
 import {
   materializeOffPeakTemplateDraft,
   materializeScheduledTemplateDraft,
@@ -211,7 +221,7 @@ function OffPeakCreateButton({
 }
 
 /** 创建表单的预填草稿(来自「More ideas」模板)。 */
-interface AutomationDraft {
+export interface AutomationDraft {
   templateId?: string;
   title: string;
   cronExpr: string;
@@ -226,13 +236,13 @@ type AutomationsView =
   | { mode: "offpeak-create"; draft?: OffPeakCreateDraft }
   | { mode: "offpeak-edit"; task: ZCodeOffPeakTask };
 
-/** 主视图标签页：Scheduled 常驻，Idle-time 受灰度控制；不设 All 混排视图。 */
-type AutomationsTab = "scheduled" | "idle";
+/** 主视图标签页：Scheduled 常驻，Idle-time 受灰度控制（D31）；不设 All 混排视图。 */
+export type AutomationsTab = "scheduled" | "idle";
 
 const SCHEDULED_ONLY_AUTOMATION_TABS: readonly AutomationsTab[] = ["scheduled"];
 const SCHEDULED_AND_IDLE_AUTOMATION_TABS: readonly AutomationsTab[] = ["scheduled", "idle"];
 
-function resolveVisibleAutomationTabs({
+export function resolveVisibleAutomationTabs({
   hasAnyTasks,
   offPeakVisible,
 }: {
@@ -243,14 +253,14 @@ function resolveVisibleAutomationTabs({
   return offPeakVisible ? SCHEDULED_AND_IDLE_AUTOMATION_TABS : SCHEDULED_ONLY_AUTOMATION_TABS;
 }
 
-function resolveAutomationTabAfterOffPeakChange(
+export function resolveAutomationTabAfterOffPeakChange(
   tab: AutomationsTab,
   offPeakVisible: boolean,
 ): AutomationsTab {
   return tab === "idle" && !offPeakVisible ? "scheduled" : tab;
 }
 
-function resolveAutomationTabNavigation({
+export function resolveAutomationTabNavigation({
   requestedTab,
   tabsReady,
   visibleTabs,
@@ -266,7 +276,7 @@ function resolveAutomationTabNavigation({
   };
 }
 
-function resolveAutomationTemplateVisibility({
+export function resolveAutomationTemplateVisibility({
   hasAnyTasks,
   offPeakCreationEnabled,
   tab,
@@ -303,15 +313,17 @@ function automationPromptSummary(prompt: string): string {
   return normalized.length > 0 ? normalized : " ";
 }
 
-function canRestartAutomation(automation: Pick<ZCodeAutomation, "lifecycleStatus">): boolean {
+export function canRestartAutomation(
+  automation: Pick<ZCodeAutomation, "lifecycleStatus">,
+): boolean {
   return automation.lifecycleStatus === "failed";
 }
 
-function canToggleAutomation(automation: Pick<ZCodeAutomation, "lifecycleStatus">): boolean {
+export function canToggleAutomation(automation: Pick<ZCodeAutomation, "lifecycleStatus">): boolean {
   return automation.lifecycleStatus !== "completed" && automation.lifecycleStatus !== "failed";
 }
 
-function getAutomationRunNowToastId(
+export function getAutomationRunNowToastId(
   result: AutomationRunNowResult,
 ): "automations.runNowQueued" | "automations.runNowAlreadyRunning" | "automations.runNowFailed" {
   if (result === "queued") return "automations.runNowQueued";
@@ -319,20 +331,20 @@ function getAutomationRunNowToastId(
   return "automations.runNowFailed";
 }
 
-type AutomationActionError = "create" | "update" | "toggle" | "restart" | "delete";
+export type AutomationActionError = "create" | "update" | "toggle" | "restart" | "delete";
 
 /** 原始 Agent/RPC 错误留在 logger；界面只展示当前动作对应的可理解提示。 */
-function getAutomationActionErrorToastId(action: AutomationActionError): string {
+export function getAutomationActionErrorToastId(action: AutomationActionError): string {
   return `automations.error.${action}`;
 }
 
-function getAutomationCreateErrorToastId(error: unknown): string {
+export function getAutomationCreateErrorToastId(error: unknown): string {
   return isAutomationCreateLimitError(error)
     ? "automations.error.createLimit"
     : getAutomationActionErrorToastId("create");
 }
 
-function resolveAutomationDetailTarget(
+export function resolveAutomationDetailTarget(
   automations: readonly ZCodeAutomation[],
   automationId?: string | null,
 ): ZCodeAutomation | null {
@@ -341,7 +353,7 @@ function resolveAutomationDetailTarget(
   return automations.find((automation) => automation.automationId === targetId) ?? null;
 }
 
-function resolveAutomationDetailNavigation(
+export function resolveAutomationDetailNavigation(
   automations: readonly ZCodeAutomation[],
   automationId: string | null | undefined,
   listReady: boolean,
@@ -351,13 +363,13 @@ function resolveAutomationDetailNavigation(
   return target ? { status: "found", target } : { status: "missing" };
 }
 
-/** openAutomationId 里 `offpeak-` 前缀 id 的判别（生成点唯一：offPeakTaskService 的 offpeak-${uuid}）。 */
-function isOffPeakDetailNavigationId(automationId: string | null | undefined): boolean {
+/** D49：openAutomationId 里 `offpeak-` 前缀 id 的判别（生成点唯一：offPeakTaskService 的 offpeak-${uuid}）。 */
+export function isOffPeakDetailNavigationId(automationId: string | null | undefined): boolean {
   return Boolean(automationId?.trim().startsWith("offpeak-"));
 }
 
-/** 闲时轮尾卡跳转的并行解析路径；与 cron 的 resolveAutomationDetailNavigation 对称。 */
-function resolveOffPeakDetailNavigation(
+/** D49：闲时轮尾卡跳转的并行解析路径；与 cron 的 resolveAutomationDetailNavigation 对称。 */
+export function resolveOffPeakDetailNavigation(
   tasks: readonly ZCodeOffPeakTask[],
   offPeakTaskId: string | null | undefined,
   listReady: boolean,
@@ -1033,6 +1045,16 @@ export function AutomationsSection({
         },
         zcodeAgentService,
       );
+      void reportAutomationCreateResult(platform, {
+        automationId: created?.automationId,
+        cronExpr: input.cronExpr ?? "",
+        templateId: view.mode === "create" ? view.draft?.templateId : undefined,
+        error: useAutomationManagementStore.getState().error,
+        modelFields: resolveAutomationSelectionTelemetry(
+          input.modelSelection,
+          providerSettingsView,
+        ),
+      });
       if (!created) {
         const createError = useAutomationManagementStore.getState().error;
         toast(
@@ -1106,6 +1128,12 @@ export function AutomationsSection({
         automationId: automation.automationId,
         source,
       });
+      void reportAutomationActionClick(platform, {
+        action: "run_now",
+        source,
+        automation,
+        providerSettingsView,
+      });
       const result = await runAutomationNow(automation.automationId, zcodeAgentService);
       logger.debug("[automations] 立即运行交互结束", {
         automationId: automation.automationId,
@@ -1178,6 +1206,12 @@ export function AutomationsSection({
         showKeyboardHints: false,
       });
       if (!confirmed) return;
+      void reportAutomationActionClick(platform, {
+        action: "delete",
+        source,
+        automation,
+        providerSettingsView,
+      });
       await deleteAutomation(automation.automationId, zcodeAgentService);
       const message = useAutomationManagementStore.getState().error;
       if (message) toast(intl.formatMessage({ id: getAutomationActionErrorToastId("delete") }));
@@ -1230,6 +1264,7 @@ export function AutomationsSection({
   const handleOffPeakDelete = useCallback(
     async (task: ZCodeOffPeakTask) => {
       const confirmed = await confirmDialog({
+        confirmVariant: "destructive",
         title: intl.formatMessage({ id: "offPeak.delete.title" }),
         description: intl.formatMessage({ id: "offPeak.delete.description" }),
         confirmLabel: intl.formatMessage({ id: "offPeak.delete.confirm" }),
@@ -1259,6 +1294,14 @@ export function AutomationsSection({
   const handleOffPeakSubmit = useCallback(
     async (input: OffPeakEditSubmit) => {
       const current = view;
+      const telemetrySnapshot =
+        current.mode === "offpeak-create"
+          ? freezeOffPeakCreateTelemetrySnapshot({
+              source: current.draft?.telemetrySource,
+              model: input.modelSelection.modelId,
+              providerId: input.modelSelection.providerId,
+            })
+          : null;
       if (current.mode !== "offpeak-edit" && offPeakCreateGrey.reason !== null) {
         if (offPeakCreateGrey.reason === "plan") {
           showCodingPlanRequiredToast();
@@ -1266,6 +1309,15 @@ export function AutomationsSection({
           toast(intl.formatMessage({ id: "offPeak.error.unavailable" }));
         } else {
           toast(offPeakCreateGrey.tooltip ?? intl.formatMessage({ id: "offPeak.error.quota" }));
+        }
+        if (telemetrySnapshot) {
+          void reportOffPeakCreateResult(platform, telemetrySnapshot, {
+            ok: false,
+            failureStage: "client_validation",
+            errorCategory: "client_validation",
+            errorCode: "",
+            providerName: "",
+          });
         }
         return false;
       }
@@ -1286,10 +1338,12 @@ export function AutomationsSection({
         return updated;
       }
 
-      // 原先这里是「有 telemetrySnapshot 走 createAndReportOffPeakTask（创建 + 上报），
-      // 否则走裸 offPeakCreate」的三元。两个分支调的是同一个业务函数，行为等价；
-      // 上报移除后直接调用业务函数。
-      const result = await offPeakCreate(input, offPeakTaskService);
+      const result =
+        telemetrySnapshot !== null
+          ? await createAndReportOffPeakTask(platform, telemetrySnapshot, () =>
+              offPeakCreate(input, offPeakTaskService),
+            )
+          : await offPeakCreate(input, offPeakTaskService);
       if (!result.ok) {
         toast(
           intl.formatMessage({
@@ -1444,13 +1498,13 @@ export function AutomationsSection({
     <div data-automations-content className={cn(SETTINGS_FRAME_CONTENT_CLASSNAME, "flex flex-col")}>
       {pageHeader}
 
-      {/* Tab：Scheduled 常驻；Idle 仅在灰度命中或有闲时存量时出现，不再提供 All 混排视图。
+      {/* Tab：Scheduled 常驻；Idle 仅在灰度命中或有闲时存量时出现（D31），不再提供 All 混排视图。
          有任务时右上对齐创建（4866-1735）；空态创建入口在大卡内（4889-2013），不重复顶栏按钮。 */}
       {visibleTabs.length > 0 ? (
         <div className="mt-8 flex items-center justify-between">
-          {/* tab 曾与右侧操作组共用 12px 间距，未体现最新设计要求的 8px 紧凑节奏。*/}
+          {/* 修复原因：tab 曾与右侧操作组共用 12px 间距，未体现最新设计要求的 8px 紧凑节奏。 */}
           <div className="flex items-center gap-2" data-testid={TID_OFFPEAK_TAB}>
-            {/* 未选中态不强制显示 surface 背景，以便与 hover、选中态形成层级。*/}
+            {/* 修复原因：未选中态旧实现强制显示 surface 背景，无法与 hover、选中态形成层级。 */}
             {visibleTabs.map((key) => (
               <button
                 key={key}
@@ -1802,7 +1856,7 @@ export function AutomationsSection({
               )}
             </div>
 
-            {/* 空态保持唤醒提示条位于大空卡之后。 */}
+            {/* Figma 4798:2443：空态保持唤醒提示条位于大空卡之后。 */}
             {!hasAnyTasks ? (
               <AutomationKeepAwakeNotice
                 checked={sharedSettings?.keepAwakeWhileRunning ?? false}
@@ -1815,7 +1869,7 @@ export function AutomationsSection({
             ) : null}
           </div>
 
-          {/* 真实任务卡与模板不能只靠空白分区：需要分割线；
+          {/* 修复原因：真实任务卡与模板此前只靠空白分区，遗漏了 Figma 4835:5515 的分割线；
              分割线使用 surface 在 Light 下过淡，因此与 Card 统一使用 card-border。
              外层 gap-8 加本容器 py-2，使卡片到线、线到模板标题均保持 40px。 */}
           {showTaskTemplateSeparator ? (
@@ -1828,7 +1882,7 @@ export function AutomationsSection({
             </div>
           ) : null}
 
-          {/* Idle-time task template（灰度命中；与 New task 页同源文案）。 */}
+          {/* Idle-time task template（灰度命中；Figma 4889-2013；与 New task 页同源文案 D30-4）。 */}
           {showOffPeakTemplates ? (
             <section
               data-automations-idle-templates
@@ -1970,7 +2024,7 @@ export function AutomationsSection({
                             {resolveAutomationTemplateText(template.title, locale)}
                           </span>
                         </div>
-                        {/* 定时模板首次实现时把周期时间拼进标题行，和闲时模板的底部时间层级不一致。 */}
+                        {/* Bug 原因：定时模板首次实现时把周期时间拼进标题行，和闲时模板的底部时间层级不一致。 */}
                         <p className="line-clamp-2 flex-1 text-ui-base font-normal leading-5 text-foreground-subtle">
                           {resolveAutomationTemplateText(template.description, locale)}
                         </p>

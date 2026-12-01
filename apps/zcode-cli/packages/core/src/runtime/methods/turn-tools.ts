@@ -4,23 +4,16 @@ import { resolveDeferredToolCall } from "../../tool/deferred-call.js";
 import { createPartId, traceContextToLogContext, TurnMachineImpl } from "../deps.js";
 import type {
   MessageId,
-  ModelToolCall,
   ToolCallId,
   TraceContext,
   ToolCall,
   ToolExecutionResult,
 } from "../deps.js";
 import {
-  createStreamRecoveryAnchorId,
-  emitStreamRecoveryAnchor,
   emitStreamingToolLedgerUpdate,
-  isErrorForToolResult,
-  isTurnCancellationError,
-  modelContentForToolResult,
-  stringifyToolResultOutput,
+  throwIfTurnAborted,
   toRecordInput,
 } from "../helpers/index.js";
-import { persistToolResultMediaAttachments } from "../helpers/tool-result-media-persistence.js";
 import type { RuntimeModelTextResult, StreamedToolExecutionResult } from "../types.js";
 import type { AgentRuntimeInternal } from "../internal.js";
 import { emitSyntheticStreamedToolError } from "./streaming-tool-synthetic-result.js";
@@ -29,24 +22,24 @@ import {
   projectToolNameForNonEmptyBoundary,
 } from "./tool-part-persistence.js";
 import { persistToolModelStepFinish } from "./turn-step-finish.js";
-import { completedToolPartMetadata, mcpToolPartMetadata } from "./tool-part-metadata.js";
+import { mcpToolPartMetadata } from "./tool-part-metadata.js";
 import { drainInlineGuideForNextRequest } from "./turn-guide-drain.js";
 import { handleToolCallAnomalyWarnings } from "./turn-tool-warnings.js";
-import { emitNestedModelUsageEvents } from "./turn-nested-model-usage.js";
 import type { RegularTurnLoopState } from "./turn-loop-state.js";
 import {
   isAutomationMutationRestrictedTurn,
   isOffPeakCreateRestrictedTurn,
   recordCompletedToolBatch,
 } from "./turn-loop-state.js";
-import { recordToolUsageFromResult } from "./turn-tool-usage.js";
-import { recordBrowserTurnToolResult } from "../../repl/browser-turn-state.js";
-import { createRuntimeToolResultEntry } from "../../agent/message-history.js";
-import { commitTurnRequestEntries } from "./turn-output-token-continuation.js";
+import type { ToolCallInput } from "../../agent/message-history.js";
+import { settleToolResults, type ToolResultPart } from "./tool-result-settlement.js";
+import { withUserStoppedToolResultContent } from "./interrupt-marker.js";
+
 export async function executeToolCallsForModelStep(
   this: AgentRuntimeInternal,
   state: RegularTurnLoopState,
   options: {
+    toolSearch?: ToolSearchExecutionContext;
     assistantCreatedAt: number;
     assistantMessageId: MessageId;
     modelTraceContext: TraceContext;
@@ -212,11 +205,13 @@ export async function executeToolCallsForModelStep(
     const execution = await this.executeTools(pendingToolCalls, pendingSchedule, {
       toolSearch: options.toolSearch,
       automationTurn: isAutomationMutationRestrictedTurn(state),
+      automationId: state.automationId,
       offPeakTurn: isOffPeakCreateRestrictedTurn(state),
       signal: state.turnAbortSignal,
       traceContext: options.modelTraceContext,
       subagentModelOverride: state.subagentModelOverride,
       model: state.model,
+      toolSearch: options.toolSearch,
       onBatchStart: async (toolCallIds) => {
         // 已取消的 batch 仍由 executor 返回 cancelled results，但不能把从未进入
         // handler 的 tool parts 误标记为 running。
@@ -279,16 +274,27 @@ export async function executeToolCallsForModelStep(
   for (const pending of pendingExecutionResults) {
     resultById.set(pending.toolCallId, pending);
   }
-  const results = coreToolCalls
-    .map((toolCall) => resultById.get(toolCall.id))
-    .filter((result): result is ToolExecutionResult => result !== undefined);
-  for (const result of results) {
-    recordBrowserTurnToolResult({
-      output: result.output,
-      sessionId: this.sessionId,
-      toolName: result.toolName,
-      turnId: state.turnId,
+  const results = withUserStoppedToolResultContent(
+    this,
+    state,
+    coreToolCalls
+      .map((toolCall) => resultById.get(toolCall.id))
+      .filter((result): result is ToolExecutionResult => result !== undefined),
+  );
+  try {
+    await settleToolResults.call(this, state, {
+      assistantMessageId: options.assistantMessageId,
+      modelTraceContext: options.modelTraceContext,
+      results,
+      toolParts,
+      toolCallById,
+      streamedResultsById,
     });
+  } finally {
+    // 工具执行中停止：中断标记用工具阶段的文字。
+    // 修复原因：checkpoint 被取消时，结算写完结果后自己抛出取消，走不到下面的分支，
+    // 标记会用成模型请求阶段的文字。
+    if (state.turnAbortSignal.aborted) state.interruptedDuringToolBatch = true;
   }
   await emitNestedModelUsageEvents(this, {
     events: state.events,
@@ -513,6 +519,9 @@ export async function executeToolCallsForModelStep(
     toolCalls: options.toolCalls,
   });
   await persistToolModelStepFinish(this, state, options);
+  if (coreToolCalls.length > 0 && results.length === coreToolCalls.length) {
+    state.completedRealToolResultBatch = true;
+  }
   await drainInlineGuideForNextRequest(this, state);
   recordCompletedToolBatch(state);
   this.logger?.debug("After inject, message count", {

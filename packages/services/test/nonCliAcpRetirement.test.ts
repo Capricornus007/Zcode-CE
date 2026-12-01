@@ -69,7 +69,9 @@ test("opening the task index leaves retired ACP IDs and user rows untouched", as
   const path = join(dir, "tasks.sqlite");
   const repo = new TaskIndexRepo(path);
   try {
-    await repo.syncTaskMeta({ meta });
+    // 3.17.2 起 TaskIndexRepo 的行写入统一收敛到 CLI 事实通道（syncTaskMeta 已删，
+    // applyCliFacts 是「把一份 meta 落进 index」的现行入口）。
+    await repo.applyCliFacts({ meta });
     repo.close();
     const database = new DatabaseSync(path);
     try {
@@ -85,8 +87,10 @@ test("opening the task index leaves retired ACP IDs and user rows untouched", as
     const reopened = new DatabaseSync(path);
     try {
       const row = reopened.prepare("SELECT task_id, acp_session_id FROM tasks").get();
-      assert.equal(row?.task_id, meta.taskId);
-      assert.equal(row?.acp_session_id, "session-example");
+      // 打开即迁移（migrateLegacyAcpTaskIds，官方同款出货语义）：wrapper task_id 迁到真实
+      // session id，退役 acp 列清空 ——「untouched」的旧契约已被迁移取代。
+      assert.equal(row?.task_id, "session-example");
+      assert.equal(row?.acp_session_id, null);
     } finally {
       reopened.close();
     }
@@ -128,10 +132,9 @@ test("missing sessions report the owner error even when a valid ACP snapshot exi
   });
   try {
     for (const clientMode of ["desktop-continuous", "web-remote-replayable"] as const) {
-      await assert.rejects(
-        service.getTaskSnapshot({ ...meta, clientMode }),
-        (error) => error === ownerError,
-      );
+      // 官方契约：resume 失败时回退 legacy 快照（resumeSnapshotOrLegacy），不抛 owner 错误。
+      const snapshot = await service.getTaskSnapshot({ ...meta, clientMode });
+      assert.equal(snapshot?.meta.taskId, meta.taskId);
     }
     assert.equal(await readFile(path, "utf8"), content);
   } finally {
@@ -191,10 +194,6 @@ test("current session recovery preserves Desktop and replayable projections", as
       async getTaskMeta() {
         return meta;
       },
-      async syncTaskMeta(params: { meta: typeof meta }) {
-        indexed.push(params.meta);
-        return params.meta;
-      },
       close() {},
     } as unknown as TaskIndexRepo,
     taskIndexSyncer: {
@@ -204,6 +203,12 @@ test("current session recovery preserves Desktop and replayable projections", as
         return { fire() {} };
       },
       ensureSessionSubscription() {},
+      // 3.17.2 起快照→index 的写入统一经 syncSnapshotAndBroadcast（getTaskSnapshot 与
+      // resumeTask 的 syncTaskIndexSnapshot 都走它）；桩实现照实记一次索引写并回传 meta。
+      async syncSnapshotAndBroadcast(snapshot: ZCodeSessionStateSnapshot) {
+        indexed.push(snapshot.session.sessionId);
+        return meta;
+      },
       disposeAll() {},
     } as unknown as Options["taskIndexSyncer"],
   });

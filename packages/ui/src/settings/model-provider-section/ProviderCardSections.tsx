@@ -4,7 +4,6 @@ import {
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
-  type RefObject,
   type ReactNode,
 } from "react";
 import type {
@@ -50,6 +49,7 @@ import { PresetProviderApiKeyBanner } from "./PresetProviderApiKeyBanner.js";
 import { type ProviderModelDraftValues } from "@/settings/model-provider-section/ProviderModelMetadata.js";
 import { ProviderModelMetadataDialog } from "@/settings/model-provider-section/ProviderModelMetadataDialog.js";
 import {
+  PROVIDER_CONNECTION_API_FORMATS,
   ProviderApiFormatSelect,
   resolveProviderConnectionApiFormatDisplayLabel,
 } from "@/settings/model-provider-section/ProviderApiFormatSelect.js";
@@ -60,13 +60,19 @@ import { useProviderModelDraft } from "@/settings/model-provider-section/useProv
 import { ProviderLogo } from "@/settings/model-provider-section/ProviderLogo.js";
 import type { ProviderConfigObject } from "@zcode/provider";
 
-export { formatModelContextWindowLabel } from "@/lib/tokenNumberFormat.js";
 export {
   resolveProviderConnectionApiFormatDisplayLabel,
   resolveProviderConnectionApiFormatOptions,
 } from "@/settings/model-provider-section/ProviderApiFormatSelect.js";
+export { formatModelContextWindowLabel } from "@/lib/tokenNumberFormat.js";
 
-function shouldShowProviderApiFormat(
+export function resolveProviderApiFormatOptions(
+  _provider: Pick<ProviderSettingsFormProvider, "config" | "models">,
+): ProviderApiType[] {
+  return [...PROVIDER_CONNECTION_API_FORMATS];
+}
+
+export function shouldShowProviderApiFormat(
   _provider: Pick<ProviderSettingsFormProvider, "providerId">,
 ): boolean {
   return true;
@@ -77,7 +83,6 @@ export function ProviderCardHeader({
   logo,
   editingName,
   nameValue,
-  nameInputRef,
   nameEditable = true,
   onNameChange,
   onNameBlur,
@@ -93,7 +98,6 @@ export function ProviderCardHeader({
   logo?: ProviderConfigObject["logo"];
   editingName: boolean;
   nameValue: string;
-  nameInputRef: RefObject<HTMLInputElement | null>;
   nameEditable?: boolean;
   onNameChange: (value: string) => void;
   onNameBlur: () => void;
@@ -116,7 +120,7 @@ export function ProviderCardHeader({
         {editingName ? (
           <Input
             {...TECHNICAL_INPUT_ATTRIBUTES}
-            ref={nameInputRef}
+            autoFocus
             data-testid={TID_MODEL_PROVIDER_NAME_INPUT}
             type="text"
             size="lg"
@@ -154,10 +158,11 @@ export function ProviderCardHeader({
             <DropdownMenuContent
               align="end"
               onCloseAutoFocus={(event) => {
-                // 重命名后的焦点交给输入框，不能被菜单关闭时重新抢回触发按钮。
+                // 退场动画中的菜单仍会因鼠标移动抢焦点，必须关闭后再挂载并聚焦输入框。
                 if (renameRequestedRef.current) {
                   event.preventDefault();
                   renameRequestedRef.current = false;
+                  onStartEditName();
                 }
               }}
             >
@@ -166,7 +171,6 @@ export function ProviderCardHeader({
                   data-testid={TID_MODEL_PROVIDER_NAME_EDIT_BUTTON}
                   onSelect={() => {
                     renameRequestedRef.current = true;
-                    onStartEditName();
                   }}
                 >
                   <Pencil className="size-3.5" />
@@ -486,36 +490,34 @@ export function ProviderModelsSection({
 
   return (
     <div>
-      <div className="mb-1 flex flex-wrap items-center justify-between gap-3">
+      <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
         <span className="text-ui-base text-foreground-subtle">
           {intl.formatMessage({ id: "settings.modelProvider.models" })}
         </span>
-        <div className="flex flex-wrap items-center gap-2">
-          {onAddModelsFromCatalog ? (
-            <Button
-              type="button"
-              variant="secondary"
-              size="default"
-              className="rounded-lg"
-              data-testid={TID_MODEL_PROVIDER_FETCH_MODELS_BUTTON}
-              onClick={() => setCatalogDialogOpen(true)}
-            >
-              <Download data-icon="inline-start" aria-hidden="true" />
-              {intl.formatMessage({ id: "settings.modelProvider.modelCatalog.button" })}
-            </Button>
-          ) : null}
+        {onAddModelsFromCatalog ? (
           <Button
             type="button"
             variant="secondary"
             size="default"
             className="rounded-lg"
-            data-testid={TID_MODEL_PROVIDER_ADD_MODEL_BUTTON}
-            onClick={openAddDialog}
+            data-testid={TID_MODEL_PROVIDER_FETCH_MODELS_BUTTON}
+            onClick={() => setCatalogDialogOpen(true)}
           >
-            <Plus data-icon="inline-start" aria-hidden="true" />
-            {intl.formatMessage({ id: "settings.modelProvider.addModel" })}
+            <Download data-icon="inline-start" aria-hidden="true" />
+            {intl.formatMessage({ id: "settings.modelProvider.modelCatalog.button" })}
           </Button>
-        </div>
+        ) : null}
+        <Button
+          type="button"
+          variant="secondary"
+          size="default"
+          className="rounded-lg"
+          data-testid={TID_MODEL_PROVIDER_ADD_MODEL_BUTTON}
+          onClick={openAddDialog}
+        >
+          <Plus data-icon="inline-start" aria-hidden="true" />
+          {intl.formatMessage({ id: "settings.modelProvider.addModel" })}
+        </Button>
       </div>
       {models.length > 0 ? (
         <div className="overflow-hidden rounded-lg border border-input-border bg-input">
@@ -558,8 +560,9 @@ export function ProviderModelsSection({
                       })
                     }
                     settingsRevision={settingsRevision}
-                    // 内置模型同样可删：底层把删除记为个人层隐藏，重启与模板更新后仍然生效。
-                    onDelete={() => onDeleteModel(model.modelId)}
+                    // Built-in 模型由套餐/模板管理（刷新后自动恢复），不提供删除入口；
+                    // 可调序、可编辑覆盖、可启停 —— 只是不能从列表移除。
+                    onDelete={model.builtin ? undefined : () => onDeleteModel(model.modelId)}
                     onEnabledChange={(enabled) => {
                       void Promise.resolve(onModelEnabledChange?.(model.modelId, enabled)).catch(
                         () => undefined,

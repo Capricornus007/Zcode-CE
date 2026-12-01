@@ -5,7 +5,7 @@ import type { WorkflowCausalityGraphData } from "@/components/workflow-graph/typ
 
 /**
  * 一站观察到的东西（docs/dynamic-workflow/presentation.md「The timeline model」「Past six
- * participants」）：落在这一站站点上的实例，加上界在这一站花掉的表外条目。
+ * participants」）：落在这一站站点上的实例，加上界在这一站花掉的**表外**条目。
  *
  * 住在时间线模型之外，与 timeline-bands.ts 同一个理由（主文件的 max-lines 门），也同一条纪律：
  * 纯函数、无 React、无 DOM、无时间。
@@ -24,7 +24,7 @@ export interface ObservedPhase {
  * 归约列不出来的那些（`run.unlistedByPhase`，presentation.md「Reduction」）。`actors` 是这一站
  * 出生、此刻不在表里的子代理——出生就被拒的、排队时被淘汰的、跑完被淘汰的都算，它们没有药丸、
  * 没有脸、没有转录；`settled` 是其中已知跑完的，`failed ⊆ settled`；`nodesSettled` 是记在这一格
- * 上的表外已结算节点数。缺席 = 这一站一条都没少。
+ * 上的表外已结算**节点**数。缺席 = 这一站一条都没少。
  */
 export interface StationUnlisted {
   actors: number;
@@ -34,7 +34,7 @@ export interface StationUnlisted {
 }
 
 /**
- * 表外那一格按出生阶段的戳归位：与药丸绑定、站的观察同一个 `phaseBinder`——一次划分，不是
+ * 表外那一格按**出生阶段的戳**归位：与药丸绑定、站的观察同一个 `phaseBinder`——一次划分，不是
  * 一次广播。无 `phaseName` 的那一格因此落在无名的站上（与无戳实例同一条规则），而不是凭空
  * 挑一站。同名再入的两站各拿一份，与节点的算法一致。
  */
@@ -113,7 +113,7 @@ export function observePhase(
     if (node.ordinal > result.rounds) result.rounds = node.ordinal;
     if (node.phase === "settled") result.settled += 1;
   }
-  // 表外已结算的节点：分子与分母一起抬。它们确实跑过，只是详情停在界上——少算分母会让
+  // 表外已结算的**节点**：分子与分母一起抬。它们确实跑过，只是详情停在界上——少算分母会让
   // 「300/300」变成「1/1」，那是一句假话；visited / rounds 不动，那两个说的是控制流。
   result.observed += unlisted?.nodesSettled ?? 0;
   result.settled += unlisted?.nodesSettled ?? 0;

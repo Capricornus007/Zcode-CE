@@ -1,4 +1,3 @@
-// Modified by ZCode: 搬自上游 zai-org/ZCode aac47556 (Apache-2.0)；按本仓 docs/development/copy-and-format.md §3 去掉注释里的 markdown 强调，其余与上游一致。
 // ============================================================
 // workflow 轮的行级元数据（rows.ts 的 turnHeader / userInput 成员）
 // ============================================================
@@ -92,6 +91,27 @@ export const workflowNotificationMetaSchema = z.discriminatedUnion("kind", [
 ]);
 export type WorkflowNotificationMeta = z.infer<typeof workflowNotificationMetaSchema>;
 
+// 主代理闲着、run 还欠着决定时的提醒（docs/dynamic-workflow/transcript-and-notifications.md
+// 「Reminding an idle main agent」）：每个 run 一条，只带发出那一刻的计数与最久的等待——每个决定的
+// 原文在它自己那条 escalation / hole 行上，这一行不重复，也不随后续状态翻转。
+//
+// ⚠ 它是 originMeta 上**独立的键**，不是上面那个 union 的成员（同一篇文档「The payload」）。它曾经是
+// `kind: "blocked"`：闭集多一个成员，不认识它的客户端（手机远控页单独部署，可能比 CLI 旧）解析整帧
+// 失败，强制快照里是同一行、再次失败，于是整个会话打不开。不认识的**键**
+// 则只是被剥掉，行退回裸标题。所以新的通知种类一律加新的可选键，这个 union 不再加成员。
+export const workflowBlockedMetaSchema = z.object({
+  questions: z.number().int().nonnegative(),
+  holes: z.number().int().nonnegative(),
+  sinceMs: z.number().int().nonnegative(),
+});
+export type WorkflowBlockedMeta = z.infer<typeof workflowBlockedMetaSchema>;
+
+// 后台 Agent 的终态与失败原文（contracts 的 SubagentResultMeta）；产品状态读它，不解析通知文本。
+export const subagentResultMetaSchema = z.object({
+  status: z.enum(["completed", "failed", "killed"]),
+  error: z.string().optional(),
+});
+
 export const backgroundResultOriginMetaSchema = z.object({
   // 三个取值与 contracts 的 BackgroundResultOriginMeta 保持同步。
   // "workflow" 是 dynamic-workflow run（workId ≡ runId），复用整条后台通知管线。
@@ -101,6 +121,11 @@ export const backgroundResultOriginMetaSchema = z.object({
   // 只在 backgroundSource === "workflow" 的单条通知轮上在场；zod 剥离未知键，
   // 这里不加即整条链路静默丢——本字段是 manifest 渲染的唯一数据源。
   workflowNotification: workflowNotificationMetaSchema.optional(),
+  // 提醒载荷，与 workflowNotification 至多在场一个。`.catch(undefined)`：将来它的形状变了，认识这个
+  // 键的客户端把它当作缺席（裸标题行），而不是丢掉整帧。
+  workflowBlocked: workflowBlockedMetaSchema.optional().catch(undefined),
+  // 只在 subagent 的单条通知轮上在场；形状不认识时当作缺席，界面退回通知文本。
+  subagentResult: subagentResultMetaSchema.optional().catch(undefined),
 });
 export type BackgroundResultOriginMeta = z.infer<typeof backgroundResultOriginMetaSchema>;
 
@@ -119,7 +144,7 @@ const workflowSubagentModelTextSchema = z
 
 // 设置轮：用户在 run 卡 / 详情页的「配置」里
 // 改了设置，agent 以同一份脚本修订出新 run，并用一条与直接启动同形的 controlOnly 轮记下这件事。
-// 这一块说改了什么：只有改动过的设置在场；每一项的 from / to 缺一端即那一端是默认
+// 这一块说**改了什么**：只有改动过的设置在场；每一项的 from / to 缺一端即那一端是默认
 // （模型 = 会话模型，上限 = 默认并发）。`ceiling` 是默认并发 D（键名早于「默认并发」，为兼容旧端保留），
 // 供「默认 13 → 4」这种读法。
 export const workflowSettingsAmendMetaSchema = z.object({

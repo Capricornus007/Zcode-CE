@@ -1,11 +1,10 @@
-// Modified by ZCode: 搬自上游 zai-org/ZCode aac47556 (Apache-2.0)；按本仓 docs/development/copy-and-format.md §3 去掉注释里的 markdown 强调，其余与上游一致。
 // ============================================================
 // 工作流确认窗应答里的设置调整 → broker 结果的 inputAdjustments
 // ============================================================
 // dynamic-workflow 启动规约「Adjusting the settings in the window」。
 //
 // 从 interaction-broker.ts 拆出（max-lines 门）：只做一件事——在 CreateWorkflow / AmendWorkflow 的
-// 放行应答上读 v4 answer 的 `content`，按契约 schema 收成那两个字段，交给 executor 去应用。
+// **放行**应答上读 v4 answer 的 `content`，按契约 schema 收成那两个字段，交给 executor 去应用。
 
 import {
   AMEND_WORKFLOW_TOOL_NAME,

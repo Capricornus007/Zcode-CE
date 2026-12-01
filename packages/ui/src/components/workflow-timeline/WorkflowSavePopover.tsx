@@ -1,6 +1,6 @@
 // 完成卡「保存」弹层（docs/dynamic-workflow/transcript-and-notifications.md「The popover」）。
 //
-// 两条路按价值排序而不是按成本：先是整条宽的「让 ZCode 帮我提炼保存」，一条细线之下才是
+// 两条路按**价值**排序而不是按成本：先是整条宽的「让 ZCode 帮我提炼保存」，一条细线之下才是
 // 「按原样直接保存」的三个字段。刚跑完的脚本是一次性的，把两次运行之间会变的值抽成 args、写清
 // 说明与使用时机——这件事只有读过脚本的人能做，所以它排在第一位。
 //
@@ -77,7 +77,7 @@ export function WorkflowSavePopover({
           if (target instanceof Node && anchorRef.current?.contains(target)) event.preventDefault();
         }}
       >
-        {/* 开着才挂载：草稿的起点因此是这一次打开那一刻，关掉即丢弃（Esc 的语义）。 */}
+        {/* 开着才挂载：草稿的起点因此是**这一次**打开那一刻，关掉即丢弃（Esc 的语义）。 */}
         {open ? <WorkflowSaveForm host={host} onClose={() => onOpenChange(false)} /> : null}
       </PopoverContent>
     </Popover>

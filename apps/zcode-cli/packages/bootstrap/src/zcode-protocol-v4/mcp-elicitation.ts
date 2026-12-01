@@ -1,4 +1,3 @@
-// Modified by ZCode: 自上游 aac47556 (Apache-2.0) 逐字节搬运（F5 MCP App elicitation 映射）。
 import type { UserInputQuestionPayload } from "@zcode/shared/zcode-protocol-v4";
 
 /**

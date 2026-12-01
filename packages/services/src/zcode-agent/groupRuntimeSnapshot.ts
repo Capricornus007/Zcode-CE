@@ -1,4 +1,3 @@
-// Modified by ZCode: 逐字节搬运自上游 aac47556；上游 import 路径别名按 CE 布局重写为相对路径（local modification，仅路径重写）。
 import {
   conversationTopicFrameSchema,
   TopicWireFrameAssembler,
@@ -7,7 +6,7 @@ import {
   type SessionControl,
   type ConversationTopicWireCandidate,
 } from "@zcode/shared/zcode-protocol-v4";
-import type { IZCodeAgentService, ZCodeAgentSessionTarget } from "./zcodeAgent.js";
+import type { IZCodeAgentService, ZCodeAgentSessionTarget } from "#src/zcode-agent/zcodeAgent.js";
 
 /** Bot 控制操作临时读取 CLI 权威快照，不建立第二份输入队列。 */
 export function readBotGroupRuntimeSnapshot(

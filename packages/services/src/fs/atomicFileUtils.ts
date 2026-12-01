@@ -1,5 +1,6 @@
-import { mkdir, writeFile, rename, rm, readdir, readFile, stat } from "node:fs/promises";
+import { mkdir, writeFile, rename, rm, readdir, readFile, stat, lstat, chmod } from "node:fs/promises";
 import { dirname, basename, join } from "node:path";
+import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { acquireFileLock, atomicWritePrivateTextFile } from "@zcode/shared/node";
 import { isInjectedFsFaultError, maybeThrowInjectedFsFault } from "./fsFaultInjection.js";
@@ -10,7 +11,7 @@ const DEFAULT_LOCK_OWNERLESS_GRACE_MS = 100;
 const DEFAULT_LOCK_MAX_WAIT_MS = 8_000;
 const DEFAULT_TEMP_FILE_STALE_MS = 60_000;
 
-interface AtomicWriteTextOptions {
+export interface AtomicWriteTextOptions {
   renameRetryDelaysMs?: readonly number[];
   lockRetryDelaysMs?: readonly number[];
   lockOwnerlessGraceMs?: number;
@@ -21,6 +22,27 @@ interface AtomicWriteTextOptions {
   runRename?: (renameFile: () => Promise<void>) => Promise<void>;
 }
 
+export async function withAtomicFileLock<T>(
+  filePath: string,
+  task: () => Promise<T>,
+  options?: Pick<
+    AtomicWriteTextOptions,
+    "lockRetryDelaysMs" | "lockOwnerlessGraceMs" | "lockMaxWaitMs"
+  >,
+): Promise<T> {
+  const releaseLock = await acquireFileLock(
+    filePath,
+    options?.lockRetryDelaysMs ?? DEFAULT_LOCK_RETRY_DELAYS_MS,
+    options?.lockOwnerlessGraceMs ?? DEFAULT_LOCK_OWNERLESS_GRACE_MS,
+    options?.lockMaxWaitMs ?? DEFAULT_LOCK_MAX_WAIT_MS,
+  );
+  try {
+    return await task();
+  } finally {
+    await releaseLock();
+  }
+}
+
 function getErrorCode(error: unknown): string | undefined {
   if (typeof error !== "object" || error === null || !("code" in error)) {
     return undefined;
@@ -28,6 +50,36 @@ function getErrorCode(error: unknown): string | undefined {
 
   const code = (error as { code?: unknown }).code;
   return typeof code === "string" ? code : undefined;
+}
+
+/** 路径本身是否存在（lstat，不跟随软链：悬空软链也算存在）。其他错误原样抛出。 */
+export async function pathExists(path: string): Promise<boolean> {
+  try {
+    await lstat(path);
+    return true;
+  } catch (error) {
+    if (getErrorCode(error) === "ENOENT") return false;
+    throw error;
+  }
+}
+
+/**
+ * 同目录临时文件（`.` 开头，扫描会跳过）+ rename，原子替换目标文件；传入 mode 时保留原文件权限位。
+ * 写临时文件用 `wx`，不会覆盖已有文件；失败时删除临时文件。不加锁、不重试。
+ */
+export async function writeFileAtomically(
+  path: string,
+  content: Uint8Array,
+  mode?: number,
+): Promise<void> {
+  const temp = join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`);
+  try {
+    await writeFile(temp, content, { flag: "wx" });
+    if (mode !== undefined) await chmod(temp, mode & 0o777);
+    await rename(temp, path);
+  } finally {
+    await rm(temp, { force: true });
+  }
 }
 
 function isRetryableAtomicRenameError(error: unknown): boolean {
@@ -100,7 +152,8 @@ async function cleanupStaleTempFilesForTarget(
 
 /**
  * 使用临时文件 + rename 实现原子写入。
- * rename 在同文件系统上是原子的，可避免 read-modify-write 并发时的数据覆盖风险。
+ * rename 在同文件系统上是原子的，避免读者看到半份内容；read-modify-write 需由调用方
+ * 用 withAtomicFileLock 包住读取、合并及写入，并给内部原子写传 useFileLock: false。
  * 临时文件写在目标文件同目录下，避免 Windows 跨卷 rename 失败。
  */
 export async function atomicWriteText(

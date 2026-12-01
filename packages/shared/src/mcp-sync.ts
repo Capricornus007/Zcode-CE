@@ -52,3 +52,16 @@ export interface McpSyncImportResultItem {
 export interface McpSyncImportResult {
   results: McpSyncImportResultItem[];
 }
+
+/** 通用数据同步使用的 MCP 载荷；目标端按来源路径改写 filesystem 参数。 */
+export interface McpDataSyncPayload {
+  sourceHomeDir: string;
+  sourceWorkspacePath?: string;
+  targetWorkspacePath?: string;
+  items: Array<{
+    key: string;
+    name: string;
+    config: McpServerConfig;
+    enabled: boolean;
+  }>;
+}

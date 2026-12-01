@@ -12,6 +12,10 @@ import { dirname, join, resolve, sep } from "node:path";
 import { writeBundledOfficialMarketplacePartitionSync } from "@zcode/adapters";
 import { ZCODE_OFFICIAL_PLUGIN_MARKETPLACE, type Logger } from "@zcode/contracts";
 import { isZCodeCuaInternalFeatureEnabled, ZCODE_CUA_OFFICIAL_PLUGIN_ID } from "@zcode/shared";
+// 重植（3.15.1 升级整取本文件时被官方版冲掉）：候选基目录与内置技能包
+// （bundled-skills.ts）共用同一枚举器——两类内置资产必须在每种运行布局（开发态/
+// Electron 桌面/SEA）下同进同出，官方版自带的本地 candidateBaseDirs 副本会随
+// entrypoint-candidates 的后续演进静默漂移。
 import { listEntrypointCandidateBaseDirs } from "./entrypoint-candidates.js";
 import {
   createOfficialPluginCacheRetryBudget,
@@ -142,12 +146,21 @@ function seedBundledOfficialPlugins(input: {
       withOfficialPluginSeedLock(
         targetRoot,
         () => {
+          const manifestFile = plugin.files.find(
+            (file) => file.path === ".zcode-plugin/plugin.json",
+          );
+          if (!manifestFile)
+            throw new Error(`Bundled plugin manifest is missing: ${plugin.definition.name}`);
+          const sourceManifestContents = readSeedFileBytes(source, plugin, manifestFile).toString(
+            "utf8",
+          );
           // 桌面会并发预热多个 workspace Agent；复制插件资源时，
           // 多进程会互删 target 并在 Windows rename 时触发 EPERM。拿锁后必须二次检查，
           // 让等待者直接复用首个进程已经提交的完整缓存。
           if (isSeedCurrent(targetRoot, plugin)) {
             cleanupLegacySeedBackup(targetRoot, retryBudget);
             const manifestWritten = tryWriteOfficialPluginRuntimeManifest({
+              sourceManifestContents,
               pluginName: plugin.definition.name,
               retryBudget,
               rootPath: targetRoot,
@@ -179,6 +192,7 @@ function seedBundledOfficialPlugins(input: {
             );
             replaceSeedRoot(temporaryRoot, targetRoot, plugin, retryBudget);
             writeOfficialPluginRuntimeManifest({
+              sourceManifestContents,
               pluginName: plugin.definition.name,
               retryBudget,
               rootPath: targetRoot,
@@ -223,6 +237,7 @@ function seedBundledOfficialPlugins(input: {
 }
 
 function tryWriteOfficialPluginRuntimeManifest(input: {
+  sourceManifestContents: string;
   pluginName: string;
   retryBudget: OfficialPluginCacheRetryBudget;
   rootPath: string;
@@ -325,7 +340,7 @@ function resolveFilesystemSeedSource(): OfficialPluginSeedSource | undefined {
   };
 }
 
-function findMissingOfficialPluginSeedPaths(
+export function findMissingOfficialPluginSeedPaths(
   definition: Pick<OfficialPluginDefinition, "requiredSeedPaths">,
   files: ReadonlyArray<{ path: string }>,
 ): string[] {
@@ -355,7 +370,7 @@ function readSeaManifest(sea: SeaModule): SeaOfficialPluginManifest | undefined 
 }
 
 function resolveFilesystemPluginRoot(definition: OfficialPluginDefinition): string | undefined {
-  // 候选基目录与内置技能包（bundled-skills.ts）共用同一枚举器，理由见 entrypoint-candidates.ts。
+  // 重植：改走与 bundled-skills.ts 共用的枚举器（理由见文件头 import 注释）。
   for (const baseDir of listEntrypointCandidateBaseDirs()) {
     for (const relativePath of definition.rootCandidates) {
       const rootPath = resolve(baseDir, relativePath);
@@ -430,6 +445,10 @@ function writeOfficialMarketplace(storageRoot: string, source: OfficialPluginSee
         const description = readSeedPluginDescription(source, plugin);
         return {
           cachePath: officialPluginCacheRoot(storageRoot, plugin.definition),
+          // 未安装/已卸载时商店读目录条目的 componentTypes 判断「UI 插件」；缺失会掉进分类分组。
+          ...(plugin.definition.componentTypes
+            ? { componentTypes: [...plugin.definition.componentTypes] }
+            : {}),
           ...(description ? { description } : {}),
           name: plugin.definition.name,
           source: source.kind,
@@ -641,6 +660,10 @@ function officialPluginCacheRoot(
   );
 }
 
+// 重植说明：官方 3.15.1 版本在此处自带一份本地 candidateBaseDirs()/runtimeDir()/
+// entrypointDir() 副本（与 entrypoint-candidates.ts 逐行同义）。已删除并统一走共用
+// 枚举器——保留两份会在未来调整候选目录时静默分叉。`dirname` 仍由上方 walk/resolve
+// 路径工具使用，不受影响。
 
 function shouldSkipDirectory(
   name: string,

@@ -59,8 +59,8 @@ import {
  * 有边的两站之间）、弧（非相邻的边）。聊天卡、确认窗与侧栏清单都从这里出发——不变式 1
  * 「一个模型，三处消费」。无 React、无 DOM、无时间。
  *
- * 顺序是声明序（载荷 `phases[]` = 首个 `phase()` 标记的顺序），不再分秩：两个只共享前驱的
- * 兄弟阶段照声明序排成一列，它们之间的边成为弧。回边按方向判定（目标站在左），不读载荷
+ * 顺序是**声明序**（载荷 `phases[]` = 首个 `phase()` 标记的顺序），不再分秩：两个只共享前驱的
+ * 兄弟阶段照声明序排成一列，它们之间的边成为弧。回边按**方向**判定（目标站在左），不读载荷
  * 的 `back`——分析器把再入（第二个 `phase("plan")` 标记）标成前向边，画面上它仍然向左。
  */
 
@@ -83,14 +83,14 @@ export interface TimelinePill {
   /** 该药丸在投影里对应的实例；合成车道（workspace / unknown）没有。 */
   instance?: { siteId: string; ordinal: number; sessionId?: string };
   /**
-   * 药丸交出的槽位身份：有实例就是实例的序号；没有实例就是它将来
+   * 药丸交出的槽位身份：有实例就是实例的序号；没有实例就是它**将来**
    * 的序号——成员卡 `member.index + 1`，单卡与 `many` 卡 1（引擎按站点顺序发号）。只有活的 run
    * 里的 agent 车道才有；有了它，还没启动的子代理也能开一个占位的 transcript tab。
    */
   slot?: { siteId: string; ordinal: number };
   /**
    * 脚本药丸交出的抓手：
-   * 它没有实例、没有会话，能开的是整个 run 的脚本 transcript，落到这一站的第一张卡。
+   * 它没有实例、没有会话，能开的是**整个 run 的脚本 transcript**，落到这一站的第一张卡。
    * 与 `slot` 互斥：只有活的 run 里的 workspace 车道才有；没有 run 就没有可开的东西。
    */
   workspace?: { phaseId: string };
@@ -143,7 +143,7 @@ export interface TimelineRail {
 }
 
 /**
- * 非相邻的边：`to < from` 是回边。`lane` 从 0 起，贴近轨道的是 0；只有在 x 上相交的弧才分道
+ * 非相邻的边：`to < from` 是回边。`lane` 从 0 起，贴近轨道的是 0；只有在 x 上**相交**的弧才分道
  * （见 {@link assignArcLanes}），互不相干的弧同高。
  */
 export interface TimelineArc {
@@ -198,7 +198,7 @@ export interface WorkflowTimelineModel {
 }
 
 /**
- * 一个模型，三处消费（不变式 1）：卡、详情页与侧栏清单在同一帧里拿到同一个模型对象，
+ * 一个模型，三处消费（不变式 1）：卡、详情页与侧栏清单在同一帧里拿到**同一个**模型对象，
  * 按 (graph, run) 的对象身份记忆——为什么身份是正确的键见 `timeline-cache.ts`。模型是只读的，
  * 没有消费者改它，所以共享顺带也是引用稳定性的来源。
  */
@@ -292,60 +292,70 @@ function computeWorkflowTimeline(
       (node) => binder.has(phase.id, node.phaseName),
       unlisted,
     );
-    const pills: TimelinePill[] = participantsOfPhase(live.graph, phase.id).map((participant) => {
-      const instance = live.instances[participant.id];
-      const lane = laneRefs.get(participant.lane) ?? {
-        id: participant.lane,
-        laneClass: laneClassOf(participant.lane),
-      };
-      // 折叠为空 = 这个子代理在这一站、这一次 run 里什么都没做：空心是诚实的。undefined 只留给
-      // 无 run 的静态药丸。
-      const status =
-        run === undefined
-          ? undefined
-          : (participantStatus(participant, overlay.statuses, live.participantStatuses) ??
-            "pending");
-      const sessionId =
-        instance === undefined
-          ? undefined
-          : sessionByInstance.get(`${participant.lane}@${instance.ordinal}`);
-      const slot =
-        run !== undefined && lane.laneClass === "agent"
-          ? {
-              ordinal: instance?.ordinal ?? (participant.member?.index ?? 0) + 1,
-              siteId: participant.lane,
-            }
-          : undefined;
-      const avatarKey = `${participant.lane}@${instance?.ordinal ?? (participant.member?.index ?? 0) + 1}`;
-      if (lane.laneClass === "agent" && !avatarIndexes.has(avatarKey)) {
-        avatarIndexes.set(avatarKey, avatarIndexes.size);
-      }
-      return {
-        ...(lane.laneClass === "agent" ? { avatarIndex: avatarIndexes.get(avatarKey)! } : {}),
-        key: participant.id,
-        lane,
-        laneClass: lane.laneClass,
-        ...(instance?.name === undefined ? {} : { runtimeName: instance.name }),
-        status,
-        ...(instance === undefined
-          ? {}
-          : {
-              instance: {
-                ordinal: instance.ordinal,
+    // 开着的留白等待的是「主 agent 的下一步」：那一站的 main 车道不该画出药丸
+    // （等待中的留白本身就是那格的当前站，再画一个 main 药丸读作"main 已经在这站做了什么"）。
+    // 归属判据用 graph.holes 的 phase 字段（byPhase 按留白 siteId 键控，站 id 不等于它）：
+    // 本阶段挂着未补全的留白 ⇒ main 车道的下一步就是等留白，不出药丸。
+    const holeWaiting = (live.graph.holes ?? []).some(
+      (hole) => hole.phase === phase.id && holes.byPhase.get(hole.siteId)?.state !== "filled",
+    );
+    const pills: TimelinePill[] = participantsOfPhase(live.graph, phase.id)
+      .filter((participant) => !(holeWaiting && participant.lane === "main"))
+      .map((participant) => {
+        const instance = live.instances[participant.id];
+        const lane = laneRefs.get(participant.lane) ?? {
+          id: participant.lane,
+          laneClass: laneClassOf(participant.lane),
+        };
+        // 折叠为空 = 这个子代理在这一站、这一次 run 里什么都没做：空心是诚实的。undefined 只留给
+        // 无 run 的静态药丸。
+        const status =
+          run === undefined
+            ? undefined
+            : (participantStatus(participant, overlay.statuses, live.participantStatuses) ??
+              "pending");
+        const sessionId =
+          instance === undefined
+            ? undefined
+            : sessionByInstance.get(`${participant.lane}@${instance.ordinal}`);
+        const slot =
+          run !== undefined && lane.laneClass === "agent"
+            ? {
+                ordinal: instance?.ordinal ?? (participant.member?.index ?? 0) + 1,
                 siteId: participant.lane,
-                ...(sessionId === undefined ? {} : { sessionId }),
-              },
-            }),
-        ...(slot === undefined ? {} : { slot }),
-        ...(run !== undefined && lane.laneClass === "workspace"
-          ? { workspace: { phaseId: phase.id } }
-          : {}),
-        stepIds: [...participant.steps],
-        ...(instance !== undefined && askingInstances.has(`${participant.lane}@${instance.ordinal}`)
-          ? { asking: true as const }
-          : {}),
-      };
-    });
+              }
+            : undefined;
+        const avatarKey = `${participant.lane}@${instance?.ordinal ?? (participant.member?.index ?? 0) + 1}`;
+        if (lane.laneClass === "agent" && !avatarIndexes.has(avatarKey)) {
+          avatarIndexes.set(avatarKey, avatarIndexes.size);
+        }
+        return {
+          ...(lane.laneClass === "agent" ? { avatarIndex: avatarIndexes.get(avatarKey)! } : {}),
+          key: participant.id,
+          lane,
+          laneClass: lane.laneClass,
+          ...(instance?.name === undefined ? {} : { runtimeName: instance.name }),
+          status,
+          ...(instance === undefined
+            ? {}
+            : {
+                instance: {
+                  ordinal: instance.ordinal,
+                  siteId: participant.lane,
+                  ...(sessionId === undefined ? {} : { sessionId }),
+                },
+              }),
+          ...(slot === undefined ? {} : { slot }),
+          ...(run !== undefined && lane.laneClass === "workspace"
+            ? { workspace: { phaseId: phase.id } }
+            : {}),
+          stepIds: [...participant.steps],
+          ...(instance !== undefined &&
+          askingInstances.has(`${participant.lane}@${instance.ordinal}`)
+            ? { asking: true as const }
+            : {}),
+        };
+      });
     const nodeStatus = collapseStatuses(
       memberSteps.map((step) => step.id),
       overlay.statuses,

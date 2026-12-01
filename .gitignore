@@ -66,6 +66,8 @@ binding.Makefile
 packages/desktop/resources/macos-window-bounds/
 # CUA Helper SEA 基座下载缓存（scripts/cua-helper-sea-base.mjs 落盘的官方 Node 22 运行时，纯下载产物）
 /.tmp/
+# R3 服务器部署时写入的实际 commit 标记（harness/remote/deploy-server.sh 产出，随环境变化）
+.deployed-commit
 # Python 字节码（docker/plugin-eval/summarize.py 在主机上跑会生成）。
 __pycache__/
 *.pyc
@@ -76,3 +78,8 @@ packages/desktop/.e2e-artifacts/
 packages/desktop/.e2e-cache/
 packages/desktop/.e2e-network-capture/
 .zcode-runtime/
+# 记忆召回 live 金标/结果含真实记忆文件名（客户生辰等 PII），不入公开库
+bench/.memory-recall-live-queries.json
+bench/.memory-recall-live-result.json
+# kb 探针 live 金标含知识库内部路径细节，不入公开库
+bench/.kb-recall-queries.json

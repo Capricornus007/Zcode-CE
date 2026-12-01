@@ -1,4 +1,3 @@
-// Modified by ZCode: 自上游 zai-org/ZCode aac47556 (Apache-2.0) 增量并入：legacyZCodeProviderSchema 与 provider/source 归一化助手（task-realtime-core 消费）；未跟随上游删除 zcodeAgentProviderSchema——其消费者 validation.ts 尚未整体搬运（+486 行漂移），删除会级联。
 import { z } from "zod";
 import type { CommandAgentSource } from "./command-types.js";
 import type { ZCodeProvider } from "./zcode-task-types-core.js";
@@ -6,24 +5,6 @@ import type { ZCodeProvider } from "./zcode-task-types-core.js";
 export const ZCODE_AGENT_PROVIDER = "glm" satisfies ZCodeProvider;
 export const ZCODE_AGENT_PROVIDER_LABEL = "ZCode Agent";
 export const ZCODE_COMMAND_AGENT_SOURCE = "zcodeAgent" satisfies CommandAgentSource;
-
-export const zcodeAgentProviderSchema = z.literal(ZCODE_AGENT_PROVIDER);
-
-export const ZCODE_COMMAND_AGENT_SOURCES = [
-  ZCODE_COMMAND_AGENT_SOURCE,
-] as const satisfies readonly CommandAgentSource[];
-
-export function normalizeAgentProviderToZCodeAgent(
-  _provider?: ZCodeProvider | null,
-): ZCodeProvider {
-  return ZCODE_AGENT_PROVIDER;
-}
-
-export function isZCodeAgentProvider(
-  provider: ZCodeProvider | null | undefined,
-): provider is typeof ZCODE_AGENT_PROVIDER {
-  return provider === ZCODE_AGENT_PROVIDER;
-}
 
 /**
  * 解析持久化/relay 数据时的 provider 归一 schema：
@@ -37,8 +18,19 @@ export const legacyZCodeProviderSchema = z
 export const ZCODE_ENABLED_AGENT_PROVIDERS = [
   ZCODE_AGENT_PROVIDER,
 ] as const satisfies readonly ZCodeProvider[];
+
+export const ZCODE_COMMAND_AGENT_SOURCES = [
+  ZCODE_COMMAND_AGENT_SOURCE,
+] as const satisfies readonly CommandAgentSource[];
+
+export function normalizeAgentProviderToZCodeAgent(
+  _provider?: ZCodeProvider | null,
+): ZCodeProvider {
+  return ZCODE_AGENT_PROVIDER;
+}
+
 export function normalizeAgentProvidersToZCodeAgent(
-  _providers?: ReadonlyArray<ZCodeProvider[]> | null,
+  _providers?: ReadonlyArray<ZCodeProvider> | null,
 ): ZCodeProvider[] {
   return [...ZCODE_ENABLED_AGENT_PROVIDERS];
 }
@@ -48,3 +40,12 @@ export function normalizeCommandAgentSourceToZCodeAgent(
 ): CommandAgentSource {
   return ZCODE_COMMAND_AGENT_SOURCE;
 }
+
+export function isZCodeAgentProvider(
+  provider: ZCodeProvider | null | undefined,
+): provider is typeof ZCODE_AGENT_PROVIDER {
+  return provider === ZCODE_AGENT_PROVIDER;
+}
+
+// ---- CE 线增量回植：validation.ts 依赖的 provider schema（官方 3.15.1 移除了该导出）----
+export const zcodeAgentProviderSchema = z.literal(ZCODE_AGENT_PROVIDER);

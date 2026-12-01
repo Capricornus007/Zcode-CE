@@ -1,4 +1,3 @@
-// Modified by ZCode: 搬自上游 zai-org/ZCode aac47556 (Apache-2.0);插件 UI 沙箱(F5),与上游一致,仅随本仓 shared/构建入口路径调整。
 import { InternalChannels } from "@zcode/shared";
 import type {
   PluginSandboxPlatformPort,
@@ -16,6 +15,7 @@ export function createDesktopPluginSandboxPlatform(): PluginSandboxPlatformPort 
   if (!bridge) return undefined;
   return {
     supportsRetainedMove: bridge.supportsRetainedMove,
+    ...(bridge.setExecutionActive ? { setExecutionActive: bridge.setExecutionActive } : {}),
     ...(bridge.copyImage
       ? {
           copyImage: (input: import("@zcode/shared/mcp-apps").PluginSandboxCaptureRequest) =>

@@ -24,7 +24,11 @@ import type {
   ToolInputValidationResult,
   ToolPersistedModelContentInput,
 } from "../types.js";
-import { formatCompactFileSize, projectTask, throwIfAborted } from "./task-output-projection.js";
+import {
+  formatCompactFileSize,
+  projectTask,
+  throwIfAborted,
+} from "./task-output-projection.js";
 
 const TASK_OUTPUT_DEFAULT_LENGTH = 32_000;
 const TASK_OUTPUT_MAX_LENGTH = 160_000;
@@ -32,6 +36,9 @@ const TASK_OUTPUT_PERSIST_THRESHOLD_CHARS = 100_000;
 const TASK_OUTPUT_RESULT_BUDGET_BYTES = 400_000;
 const TASK_OUTPUT_PERSIST_PREVIEW_CHARS = 2_000;
 const TASK_OUTPUT_POLL_INTERVAL_MS = 100;
+/** 等待期心跳：每 15s 发一次 ToolCallProgress（实时 elapsedMs），
+ * 让 UI 的"正在获取任务输出"显示已等待时长，而不是一个看起来卡死的转圈。 */
+const TASK_OUTPUT_PROGRESS_HEARTBEAT_MS = 15_000;
 const TASK_OUTPUT_ERROR_CODE = {
   TASK_ID_REQUIRED: 1,
   TASK_NOT_FOUND: 2,
@@ -87,6 +94,7 @@ export const taskOutputToolEntry: ToolEntry = {
     shouldDefer: true,
     searchHint: "read output/logs from a background task",
     name: TASK_OUTPUT_TOOL_NAME,
+    searchHint: "read output/logs from a background task",
     description: TASK_OUTPUT_PROVIDER_DESCRIPTION,
     readOnly: true,
     destructive: false,
@@ -172,7 +180,7 @@ function getTaskOutputInputFailure(
   return undefined;
 }
 
-function formatTaskOutputModelContent(output: unknown): string {
+export function formatTaskOutputModelContent(output: unknown): string {
   const parsed = TaskOutputResultSchema.parse(output);
   const blocks = [`<retrieval_status>${parsed.retrieval_status}</retrieval_status>`];
   const task = parsed.task;
@@ -182,6 +190,11 @@ function formatTaskOutputModelContent(output: unknown): string {
     blocks.push(`<status>${task.status}</status>`);
     if (task.exitCode !== undefined && task.exitCode !== null) {
       blocks.push(`<exit_code>${task.exitCode}</exit_code>`);
+    }
+    if (parsed.retrieval_status === "timeout") {
+      blocks.push(
+        "<hint>Task is still running. Call TaskOutput again (block=true) to keep waiting; prefer shorter windows (e.g. 120000 ms) and narrate the latest output tail to the user between calls, so a long wait never looks stuck.</hint>",
+      );
     }
     if (task.output.trim()) {
       // 没有真实完整文件时，task_id 不是可读取路径，不能把它伪装成
@@ -198,7 +211,7 @@ function formatTaskOutputModelContent(output: unknown): string {
   return blocks.join("\n\n");
 }
 
-function truncateTaskOutput(
+export function truncateTaskOutput(
   output: string,
   outputPath: string,
   configuredValue = process.env.TASK_MAX_OUTPUT_LENGTH,
@@ -211,7 +224,9 @@ function truncateTaskOutput(
   return prefix + output.slice(-tailLength);
 }
 
-function resolveTaskOutputLength(configuredValue = process.env.TASK_MAX_OUTPUT_LENGTH): number {
+export function resolveTaskOutputLength(
+  configuredValue = process.env.TASK_MAX_OUTPUT_LENGTH,
+): number {
   if (!configuredValue) return TASK_OUTPUT_DEFAULT_LENGTH;
   const parsed = Number.parseInt(configuredValue, 10);
   if (Number.isNaN(parsed) || parsed <= 0) return TASK_OUTPUT_DEFAULT_LENGTH;
@@ -234,11 +249,17 @@ async function waitForTask(
   context: ToolExecutionContext,
 ): Promise<RuntimeTaskSnapshot | undefined> {
   const startedAt = Date.now();
+  let lastHeartbeatAt = startedAt;
   while (Date.now() - startedAt < timeoutMs) {
     throwIfAborted(context.abortSignal);
     const task = context.runtimeTaskRegistry?.get(taskId);
     if (!task) return undefined;
     if (!isTaskActive(task.status)) return task;
+    const now = Date.now();
+    if (now - lastHeartbeatAt >= TASK_OUTPUT_PROGRESS_HEARTBEAT_MS) {
+      lastHeartbeatAt = now;
+      await emitWaitingProgress(context, now - startedAt);
+    }
     await delay(TASK_OUTPUT_POLL_INTERVAL_MS);
   }
   return context.runtimeTaskRegistry?.get(taskId);
@@ -258,7 +279,10 @@ function markTaskNotified(task: RuntimeTaskSnapshot, context: ToolExecutionConte
   );
 }
 
-async function emitWaitingProgress(context: ToolExecutionContext): Promise<void> {
+async function emitWaitingProgress(
+  context: ToolExecutionContext,
+  elapsedMs = 0,
+): Promise<void> {
   if (!context.emitEvent) return;
 
   await context.emitEvent({
@@ -272,7 +296,7 @@ async function emitWaitingProgress(context: ToolExecutionContext): Promise<void>
     payload: {
       toolCallId: context.toolCallId as never,
       toolName: TASK_OUTPUT_TOOL_NAME,
-      elapsedMs: 0,
+      elapsedMs,
     },
   });
 }

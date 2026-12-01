@@ -48,7 +48,7 @@ export async function reconcileTaskIndexDrift(params: {
       await taskIndexRepo.updateTaskState({
         ...target,
         taskId: fact.sessionId,
-        patch: { deleted: true },
+        patch: { deleted: true } as never,
       });
       if (isCurrent()) params.onRemoved();
     }

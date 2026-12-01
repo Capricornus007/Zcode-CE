@@ -1,0 +1,46 @@
+{
+  "_说明": "bench 基线：改 core（提示词/断点/压缩/路由）后重跑对应 bench，node bench/baseline-check.mjs <结果文件> 对比。得分下降=回归，先归因再提交。",
+  "updatedAt": "2026-09-24T15:47:33",
+  "entries": {
+    "attention-depth": {
+      "model": "glm-5.2",
+      "score": 100,
+      "detail": "六档深度平均命中率 100%（50-900K）",
+      "date": "2026-09-24",
+      "source": "bench/attention-depth-probe.mjs"
+    },
+    "attention-fidelity": {
+      "model": "glm-5.2",
+      "score": 100,
+      "detail": "三细粒度（聚合/干扰/规则演变）×三深度 全 100%",
+      "date": "2026-09-24",
+      "source": "bench/attention-fidelity-probe.mjs"
+    },
+    "cua": {
+      "model": "glm via zcode-cua",
+      "score": 90,
+      "detail": "10 任务校准 9/10（T8 剪贴板为驱动安全语义已知限制）",
+      "date": "2026-09-24",
+      "source": "packages/zcode-cua/bench/cua-bench.mjs"
+    },
+    "cache-ttl": {
+      "score": 100,
+      "detail": "缓存存活下限 15min（表内未过期）",
+      "updatedAt": "2026-10-02T04:38:21.645Z",
+      "source": "bench/cache-ttl-result.json"
+    },
+    "memory-recall": {
+      "score": 44,
+      "detail": "词法 overall hit@5 44%；fused-full hit@5 100%",
+      "updatedAt": "2026-10-02T09:54:53.623Z",
+      "source": "bench/memory-recall-result.json"
+    },
+    "kb-recall": {
+      "score": 8,
+      "detail": "22525 卡（全量，紫微8728卡）×12 查询：词法 strict 8%/文件级 25%；fused strict 8%/文件级 25%（top-12 池+源文件多样化每文件≤2）。定性诊断（5 查询×top-5）：25/25 切题且多体系覆盖（家人生病→六爻/数字/紫微/六壬四体系；六爻鬼神→原典排位卡直中）——strict 单金标在 22.5K 语料已饱和失真（多个等价答案只认一个）；摘要增浓与多样化对 strict 均无增益已实证。kb_recall v1 定位=多体系切题锚点线索层；精排（两阶段/LLM judge）为后续课题。语料由 workspace gen_kb_cards.py 生成（护栏 24000，与 KB_FILE_LIMIT 互指同步）",
+      "updatedAt": "2026-10-05T03:28:18.574Z",
+      "source": "bench/kb-recall-result.json",
+      "date": "2026-10-05"
+    }
+  }
+}

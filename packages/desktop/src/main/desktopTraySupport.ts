@@ -1,4 +1,3 @@
-// Modified by ZCode: 搬自上游 zai-org/ZCode aac47556 (Apache-2.0);Linux 关闭驻留托盘能力检测(F10),与上游一致。
 import { execFile } from "node:child_process";
 
 /**

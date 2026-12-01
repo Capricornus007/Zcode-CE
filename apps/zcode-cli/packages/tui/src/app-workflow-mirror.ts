@@ -15,7 +15,6 @@
 
 import {
   reduceWorkflowRunsState,
-  // Modified by ZCode:F5/F6 消费侧：步数读法收到 shared 的唯一实现（run 卡、时间线摘要与 TUI 共用同一数法）。
   workflowRunStepCounts as sharedWorkflowRunStepCounts,
   type WorkflowRunActor,
   type WorkflowRunUsage,
@@ -99,13 +98,13 @@ export function seedWorkflowMirror(
 }
 
 /**
- * 步数进度：已结算 / 已排程（settled / observed）。
+ * 步数进度：**已结算 / 已排程**（settled / observed）。
  *
  * 动态工作流没有静态总数，所以分母是已排程节点数，绝不冒充全程百分比。
  *
- * Modified by ZCode:F6 收口：数法只有一处——@zcode/shared 的 `workflowRunStepCounts`（run 卡、时间线摘要与这里共用）。
+ * 数法只有一处——@zcode/shared 的 `workflowRunStepCounts`（run 卡、时间线摘要与这里共用）。
  * 这里此前自己数 `nodes`，于是一条撞过节点界的 run 在三个读面上显示三个数字，而且三个都比
- * 真实步数小：触界是拒新，被拒的实例根本不在 `nodes` 里，只在 usage 的两个计数器上。
+ * 真实步数小：触界是**拒新**，被拒的实例根本不在 `nodes` 里，只在 usage 的两个计数器上。
  * 本函数只保留 TUI 的字段名（卡片与 i18n 说的是 nodesSettled / nodesTotal）。
  */
 export function workflowRunStepCounts(run: WorkflowRunState): {

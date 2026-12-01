@@ -1,4 +1,3 @@
-// Modified by ZCode: 搬自上游 zai-org/ZCode aac47556 (Apache-2.0);插件 UI 沙箱(F5),与上游一致,仅随本仓 shared/构建入口路径调整。
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize, sep } from "node:path";
 import type { PluginSandboxRegistryPort } from "./contract.js";
@@ -125,7 +124,7 @@ export function createPluginSandboxProtocolHandler(options: {
     if (!absolute.startsWith(root)) return notFound();
     try {
       const body = await readAsset(absolute);
-      return new Response(body, {
+      return new Response(new Uint8Array(body), {
         status: 200,
         headers: {
           "Content-Type": MIME_BY_EXTENSION[extname(absolute)] ?? "application/octet-stream",

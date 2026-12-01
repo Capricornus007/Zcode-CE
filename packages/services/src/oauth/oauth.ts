@@ -3,10 +3,12 @@ import type {
   OAuthCallbackResult,
   OAuthProviderId,
   OAuthProviderMeta,
+  OAuthSessionState,
   OAuthStartResponse,
   UserInfo,
 } from "@zcode/shared";
 import { ServiceChannels } from "@zcode/shared";
+import type { Event } from "@zcode/rpc";
 import { createServiceDescriptor } from "../descriptors.js";
 
 /**
@@ -16,6 +18,9 @@ import { createServiceDescriptor } from "../descriptors.js";
  * provider 管理、state 生命周期、token 交换、凭据存储。
  */
 export interface IOAuthService {
+  /** 凭据变更完成后发布，早于 provider 清理及调用方的 UI/设置后处理。 */
+  readonly onDidChangeSession: Event<OAuthSessionState>;
+
   /** 获取可用 provider 列表（仅返回 enabled=true） */
   getProviders(): Promise<OAuthProviderMeta[]>;
 
@@ -28,13 +33,7 @@ export interface IOAuthService {
   /** 恢复本地展示态，并区分从未登录与 JWT 过期后需要重新认证。 */
   restoreCachedSessionState(): Promise<OAuthCachedSessionRestoreResult>;
 
-  /**
-   * 显式校验当前 provider 会话：成功返回用户信息，失败或过期返回 null。
-   *
-   * 远端 userinfo 只更新展示字段；主身份始终取本地可信缓存。缺少可信主身份、或刷新期间主身份
-   * 已被并发会话换掉时都不落盘（前者返回 null 要求重新登录，后者抛
-   * OAuthProfileIdentityMismatchError），已保存的凭据保持可读。
-   */
+  /** 显式校验当前 provider 会话：成功返回用户信息，失败或过期返回 null */
   restoreSession(): Promise<UserInfo | null>;
 
   /**

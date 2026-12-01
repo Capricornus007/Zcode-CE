@@ -1,3 +1,4 @@
+import { pendingTopicPreparations } from "@/v4/topicPreparationRenderUnits.js";
 import { useContext, useMemo } from "react";
 import { LoaderCircleIcon } from "lucide-react";
 import type { BotTopicPreparation as Preparation, FeishuBotProvider } from "@zcode/shared";

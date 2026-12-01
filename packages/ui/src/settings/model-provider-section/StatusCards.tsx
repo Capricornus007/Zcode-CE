@@ -1,4 +1,3 @@
-// Modified by ZCode: X8(额度重置入口): 手工合并上游 3.15.1 —— 保留 CE 自研 planProductId/ManualClaimPlanCard, 移除 quotaFull 门禁, 接入 quota-reset 机会徽标。
 import { CodingPlanEntryButton } from "@/settings/CodingPlanEntryButton.js";
 /* eslint-disable max-lines -- Coding Plan/Start Plan 状态卡集中编排状态、动作和套餐区块，当前先保持同一文件避免拆散状态语义。 */
 import {
@@ -19,6 +18,10 @@ import { logger } from "@/logger.js";
 import { LocalizedCodingPlanQuotaResetAction } from "@/components/coding-plan-quota-reset/CodingPlanQuotaResetAction.js";
 import { CodingPlanQuotaResetOpportunity } from "@/components/coding-plan-quota-reset/CodingPlanQuotaResetOpportunity.js";
 import { buildCodingPlanQuotaResetDialogConfig } from "@/components/coding-plan-quota-reset/buildCodingPlanQuotaResetDialogConfig.js";
+import {
+  CodingPlanBillingDiscountBadge,
+  useCodingPlanBillingDiscount,
+} from "@/CodingPlanBillingDiscount.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { useCodingPlanQuotaResetUi } from "@/hooks/useCodingPlanQuotaResetUi.js";
 import { formatQuotaResetTime, isSameLimitCategory } from "@/lib/codingPlanQuotaPresentation.js";
@@ -217,6 +220,7 @@ export function CodingPlanStatusPanel({
   onQuotaResetEntitlementRefresh?: () => void | Promise<void>;
 }) {
   const { intl } = useZCodeIntl();
+  const billingDiscount = useCodingPlanBillingDiscount();
   const [internalUpgradePlansVisible, setInternalUpgradePlansVisible] = useState(false);
   const [startPlanEntitlementRefreshing, setStartPlanEntitlementRefreshing] = useState(false);
   const upgradePlansVisible = controlledUpgradePlansVisible ?? internalUpgradePlansVisible;
@@ -373,6 +377,8 @@ export function CodingPlanStatusPanel({
           ? "settings.modelProvider.codingPlan.renew"
           : "settings.modelProvider.codingPlan.upgrade"
       }
+      billingDiscountActive={isStartPlanProvider && billingDiscount.active}
+      billingDiscountConfig={billingDiscount.config}
       onUpgradePlansVisibleChange={(visible) => {
         if (visible) {
           openUpgradePlans(
@@ -434,6 +440,7 @@ export function CodingPlanStatusPanel({
       id: "settings.modelProvider.planCard.codingPlan",
     }),
   });
+  const titleBillingDiscountVisible = !isStartPlanProvider && billingDiscount.active;
   const notPurchasedStatusLabel = isNotPurchased ? (
     <span className="flex w-fit items-center gap-1.5 text-foreground-subtle">
       <InfoIcon className="size-3 shrink-0" aria-hidden="true" />
@@ -606,6 +613,11 @@ export function CodingPlanStatusPanel({
           <PlanStatusCardSurface
             key="current-plan"
             planTitle={planTitle}
+            titleAccessory={
+              titleBillingDiscountVisible ? (
+                <CodingPlanBillingDiscountBadge config={billingDiscount.config} size="compact" />
+              ) : undefined
+            }
             statusMeta={statusContent}
             trailingAction={trailingAction}
             usageContent={
@@ -655,7 +667,7 @@ export function CodingPlanStatusPanel({
   );
 }
 
-function hasStartPlanEntitlementQuota(
+export function hasStartPlanEntitlementQuota(
   entitlements: UsageEntitlementSubscriptionDetail["entitlements"],
   limits: readonly UsageQuotaLimit[],
 ): boolean {
@@ -670,7 +682,7 @@ function hasStartPlanEntitlementQuota(
   return limits.some((limit) => entitlementIds.has(limit.type.trim().toLowerCase()));
 }
 
-function resolveCodingPlanStatusCardTitle({
+export function resolveCodingPlanStatusCardTitle({
   isPurchased,
   isUnavailable = false,
   isStartPlanProvider,
@@ -700,7 +712,15 @@ function resolveCodingPlanStatusCardTitle({
     // Start provider 偶尔会承载同品牌 paid Coding Plan 的权益快照。
     // 只有真实 Start 权益继续显示 Start Plan；否则必须露出后端权益名，避免付费用户看到免费套餐标题。
     // 判据是 productId 的类型段而非展示名（见 isStartPlanEntitlementProductId）：官方改名不影响。
-    return isStartPlanEntitlementProductId(planProductId)
+    // 结构判据缺席（旧快照没有 productId）时，权益名自含 "Start Plan" 也认（CE 契约：
+    // Start provider 上承载的 "ZCode V3 Start Plan" 这类权益仍应显示 Start Plan，
+    // 营销名里没有 start plan 的（如 GLM Coding Pro）才露权益名）。
+    const levelNamesStartPlan =
+      /start\s*plan/i.test(displayPlanLevel) ||
+      /start\s*plan/i.test(rawPlanLevel) ||
+      // planLevel 恰为 "Start"（Start provider 本档）： unavailable+retry 态也保留 Start Plan 标题。
+      /^start$/i.test(rawPlanLevel.trim());
+    return isStartPlanEntitlementProductId(planProductId) || levelNamesStartPlan
       ? startPlanTitle
       : displayPlanLevel || startPlanTitle;
   }
@@ -720,6 +740,9 @@ function resolveCodingPlanStatusCardTitle({
  * 按展示名后缀匹配的旧写法匹配的是营销名——历次活动名各不相同，一旦改名即失效。
  */
 export function isStartPlanEntitlementProductId(productId: string): boolean {
+  // planProductId 缺席（旧快照/直调）＝结构判据无从谈起 ⇒ 识别为「非 Start 权益」，
+  // 让调用方回退到 displayPlanLevel，而不是崩在 trim 上。
+  if (typeof productId !== "string") return false;
   const normalized = productId.trim().toLowerCase();
   return /(^|[-_])start-plan([-_]|$)/.test(normalized);
 }
@@ -817,8 +840,8 @@ function CodingPlanUsageSummaryCards({
   const fiveHourCardVisible = cards.some((card) => card.key === "fiveHour");
   const weeklyCardVisible = cards.some((card) => card.key === "weekly");
   // 五小时与周机会合并为一个徽标,次数累加,倒计时取最早到期的一档。
-  // Bugfix(X8):曾用「剩余 100% 则重置无收益」隐藏徽标与按钮。核销会把剩余改写成 100%,
-  // 同类型余下的机会随即被藏掉,用户以为卡丢了。只要额度卡在且有可用机会就展示。
+  // Bugfix：曾用「剩余 100% 则重置无收益」隐藏徽标与按钮。核销会把剩余改写成 100%，
+  // 同类型余下的机会随即被藏掉，用户以为卡丢了。只要额度卡在且有可用机会就展示。
   const opportunityBadge = mergeCodingPlanQuotaResetOpportunityBadges([
     {
       count: resetUi.entry?.opportunityCount ?? 0,
@@ -877,8 +900,9 @@ function CodingPlanUsageSummaryCards({
             key={card.key}
             action={
               // 额度标题旁入口只打开统一弹窗；真正核销由弹窗内对应类型按钮触发。
-              // Bugfix(X8):曾额外要求 opportunityBadge.count <= 1,多张机会时反而把卡上的
-              // 重置入口藏掉。与 Usage 页口径对齐:有可用机会就展示,不因满额或多张隐藏。
+              // Bugfix：这里曾额外要求 opportunityBadge.count <= 1，多张机会时反而把
+              // 卡上的重置入口藏掉（Usage 页已修，此处遗漏）。与 Usage 页口径对齐：
+              // 有可用机会就展示，不因满额或多张隐藏。
               card.key === "fiveHour" &&
               resetUi.entry &&
               (resetUi.opportunityVisible ||

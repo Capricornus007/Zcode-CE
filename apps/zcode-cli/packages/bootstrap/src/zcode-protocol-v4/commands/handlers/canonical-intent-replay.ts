@@ -1,25 +1,28 @@
-// Modified by ZCode: 自上游 aac47556 (Apache-2.0) 移植（X1：加速回合编辑丢失）。
 // edit/retry 的 canonical intent 重发原语：rewind 截断之后，把 projection resolver 解析出的
 // canonical user intent（含附件引用、模型 Selection、goal 命令语义）重新发起为一轮。
 // 从 fork-edit-retry.ts 抽出：editUserQuery 与 retryTurn 共用，forkAssistant 不经过这里
 // （fork 只做 conversation-only copy，不 rewind、不重发）。
-//
-// CE 偏离（保持现状，不扩大移植面）：上游同族能力放在 commands/input-admission.ts；
-// CE 的等价件已在 commands/handlers/session-flow.ts（resolveSubmittedExecutionState 等），
-// 因此本模块从 session-flow 取解析器，不引入 input-admission.ts。功能面等价：
-// 上游 resolveSessionFallbackModelSelection = resolveSubmittedExecutionState(record, {}).modelSelection。
 import type { CommandEnvelope, CommandPayloadMap } from "@zcode/shared/zcode-protocol-v4";
 import { isHighspeedProviderId } from "@zcode/shared";
 import type { mapAttachmentRefsToTurnAttachments } from "../attachment-refs.js";
-import { resolveSubmittedExecutionState } from "./session-flow.js";
+import {
+  resolveOrdinaryQueueModelSelection,
+  resolveSessionFallbackModelSelection,
+} from "../input-admission.js";
 import { inputIntentMetadataFromCanonical } from "../input-intent.js";
-import { startPromptTurn } from "../prompt-turn.js";
-import { createModelExecutionContext } from "../../../zcode-protocol/model-execution.js";
-import type { V4CommandCoreHost, V4QueuedTurnExecution, V4SessionRecordView } from "../types.js";
+import { preflightPromptTurn, startPreflightedPromptTurn } from "../prompt-turn.js";
+import { createModelExecutionContext } from "../../../session-execution/index.js";
+import type { V4CommandCoreHost, V4SessionRecordView, V4TurnExecution } from "../types.js";
 import { applyGoalCommand } from "./goal-compact.js";
 import type { ConversationEditTarget } from "../../product-projection.js";
 
 const EDIT_QUEUE_FALLBACK_REASON = "edit.admissionRace";
+
+type CanonicalHighspeed = {
+  card: NonNullable<CommandPayloadMap["editUserQuery"]["highspeedMeta"]>;
+  modelSelection: NonNullable<CommandPayloadMap["editUserQuery"]["modelSelection"]>;
+  execution: V4TurnExecution;
+};
 
 export function stableAttachmentRefs(editTarget: ConversationEditTarget) {
   return editTarget.intent.attachments?.flatMap((attachment) =>
@@ -27,21 +30,16 @@ export function stableAttachmentRefs(editTarget: ConversationEditTarget) {
   );
 }
 
-export async function startCanonicalIntent(
-  host: V4CommandCoreHost,
+function buildCanonicalIntent(
   record: V4SessionRecordView,
   envelope: CommandEnvelope,
   editTarget: ConversationEditTarget,
   text: string,
   attachmentRefs: ReturnType<typeof stableAttachmentRefs>,
-  attachments: Awaited<ReturnType<typeof mapAttachmentRefsToTurnAttachments>>,
-  highspeed?: {
-    card: NonNullable<CommandPayloadMap["editUserQuery"]["highspeedMeta"]>;
-    modelSelection: NonNullable<CommandPayloadMap["editUserQuery"]["modelSelection"]>;
-    execution: V4QueuedTurnExecution;
-  },
-  options?: { requireQueue?: boolean },
-): Promise<void> {
+  highspeed: CanonicalHighspeed | undefined,
+  requireQueue: boolean,
+  canRetainQueuedHighspeed: boolean,
+) {
   const intent = inputIntentMetadataFromCanonical(
     envelope,
     {
@@ -52,6 +50,7 @@ export async function startCanonicalIntent(
             editTarget.intent.conversationQuotes)
           : editTarget.intent.conversationQuotes,
       text: editTarget.intent.text,
+      genUiContext: editTarget.intent.genUiContext,
       sourceCommandId: editTarget.intent.sourceCommandId,
       clientId: editTarget.intent.clientId,
       queueItemId: editTarget.intent.queueItemId,
@@ -66,17 +65,16 @@ export async function startCanonicalIntent(
     },
     text,
   );
-  const requireQueue = options?.requireQueue === true;
-  const retainQueuedTurnExecution = host.retainQueuedTurnExecution;
-  // 入队路径的凭据只能驻留内存；宿主不提供暂存能力时必须整体退回会话模型，不留半程加速。
-  const canRetainQueuedHighspeed =
-    requireQueue && highspeed !== undefined && retainQueuedTurnExecution !== undefined;
   const appliesHighspeed = highspeed !== undefined && (!requireQueue || canRetainQueuedHighspeed);
   if (appliesHighspeed && highspeed) {
     intent.highspeed = highspeed.card;
-    // 编辑重发是新的一次发送：canonical intent 的模型要换成本次卡的 Selection，
-    // 不能沿用被 rewind 那轮的旧模型，否则提升时会拿加速凭据打普通端点。
-    intent.modelSelection = highspeed.modelSelection;
+    if (requireQueue) {
+      // Bug 根因：编辑重发进入队列时曾把临时 Highspeed Selection 写回 canonical intent，
+      // 后续撤回会污染 Composer。普通 Selection 在下方统一写入边界过滤。
+      intent.modelSelection = highspeed.execution.selectionFallback?.target;
+    } else {
+      intent.modelSelection = highspeed.modelSelection;
+    }
   } else if (isHighspeedProviderId(intent.modelSelection?.providerId)) {
     // Bug 根因：retry、卡过期/未重新抽到卡的 edit、宿主无法暂存凭据的入队 edit 都没有本轮执行材料，
     // 却沿用了被 rewind 那轮持久化的 account:*-highspeed-card Selection。加速 Selection 只有与同一轮
@@ -86,11 +84,77 @@ export async function startCanonicalIntent(
     intent.modelSelection = resolveSessionFallbackModelSelection(record);
   }
   if (requireQueue) {
+    intent.modelSelection = resolveOrdinaryQueueModelSelection(record, intent.modelSelection);
     intent.requestedDelivery = "queue";
     intent.admittedDelivery = "queue";
     intent.fallbackReasonCode = EDIT_QUEUE_FALLBACK_REASON;
+  }
+  return intent;
+}
+
+/** destructive edit/retry 在提交 branch cut 前调用；只检查模型，不接纳输入。 */
+export async function preflightCanonicalIntent(
+  host: V4CommandCoreHost,
+  record: V4SessionRecordView,
+  envelope: CommandEnvelope,
+  editTarget: ConversationEditTarget,
+  text: string,
+  attachmentRefs: ReturnType<typeof stableAttachmentRefs>,
+  attachments: Awaited<ReturnType<typeof mapAttachmentRefsToTurnAttachments>>,
+  highspeed?: CanonicalHighspeed,
+): Promise<void> {
+  if (editTarget.intent.kind === "sendGoalCommand") return;
+  const intent = buildCanonicalIntent(
+    record,
+    envelope,
+    editTarget,
+    text,
+    attachmentRefs,
+    highspeed,
+    false,
+    false,
+  );
+  await preflightPromptTurn(host, record, {
+    content: text,
+    inputId: envelope.commandId,
+    intent,
+    ...(highspeed ? { modelExecution: createModelExecutionContext(highspeed.execution) } : {}),
+    ...(attachments ? { attachments } : {}),
+  });
+}
+
+export async function startCanonicalIntent(
+  host: V4CommandCoreHost,
+  record: V4SessionRecordView,
+  envelope: CommandEnvelope,
+  editTarget: ConversationEditTarget,
+  text: string,
+  attachmentRefs: ReturnType<typeof stableAttachmentRefs>,
+  attachments: Awaited<ReturnType<typeof mapAttachmentRefsToTurnAttachments>>,
+  highspeed?: CanonicalHighspeed,
+  options?: { requireQueue?: boolean },
+): Promise<void> {
+  const requireQueue = options?.requireQueue === true;
+  const retainQueuedTurnExecution = host.retainQueuedTurnExecution;
+  // 入队路径的凭据只能驻留内存；宿主不提供暂存能力时必须整体退回会话模型，不留半程加速。
+  const canRetainQueuedHighspeed =
+    requireQueue && highspeed !== undefined && retainQueuedTurnExecution !== undefined;
+  const intent = buildCanonicalIntent(
+    record,
+    envelope,
+    editTarget,
+    text,
+    attachmentRefs,
+    highspeed,
+    requireQueue,
+    canRetainQueuedHighspeed,
+  );
+  if (requireQueue) {
     if (canRetainQueuedHighspeed && highspeed && retainQueuedTurnExecution) {
-      retainQueuedTurnExecution(record.app.sessionId, envelope.commandId, highspeed.execution);
+      retainQueuedTurnExecution(record.app.sessionId, envelope.commandId, {
+        modelSelection: highspeed.modelSelection,
+        modelExecution: highspeed.execution,
+      });
     }
   }
   if (editTarget.intent.kind === "sendGoalCommand") {
@@ -102,7 +166,7 @@ export async function startCanonicalIntent(
     return;
   }
   try {
-    const started = await startPromptTurn(host, record, {
+    const started = await startPreflightedPromptTurn(host, record, {
       content: text,
       inputId: envelope.commandId,
       intent,
@@ -122,15 +186,4 @@ export async function startCanonicalIntent(
     }
     throw error;
   }
-}
-
-/**
- * Modified by ZCode:X1。上游 input-admission 的同名 resolver；CE 复用 session-flow 既有解析
- * （见模块头偏离说明）。导出供 queue 提升路径共用：加速 Selection 失效时必须同时改写
- * Selection（只删卡标记会让本轮带着加速 provider 却没有任何凭据）。
- */
-export function resolveSessionFallbackModelSelection(
-  record: V4SessionRecordView,
-): NonNullable<CommandPayloadMap["editUserQuery"]["modelSelection"]> {
-  return resolveSubmittedExecutionState(record, {}).modelSelection;
 }

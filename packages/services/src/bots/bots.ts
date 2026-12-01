@@ -127,6 +127,15 @@ export type BotFeishuRegistrationPollResult =
     };
 
 export interface IBotsService {
+  replyToChannel?(
+    params: import("@zcode/shared").ChannelReplyHostRequest,
+  ): Promise<import("@zcode/shared").ChannelReplyResult>;
+  validateTopicResource?(
+    params: import("#src/bots/topicResource.js").TopicResourceRequest,
+  ): Promise<void>;
+  readTopicResource?(
+    params: import("#src/bots/topicResource.js").TopicResourceRequest,
+  ): Promise<import("@zcode/shared").ZCodePromptAttachment>;
   /**
    * 将 App 全局交互偏好同步给 Bot 已持有的远端 runtime；不得为此建立新的远端连接。
    */
@@ -152,15 +161,8 @@ export interface IBotsService {
   deleteBot(botId: string): Promise<void>;
   testBot(botId: string): Promise<BotTestResult>;
   createBindCode(params: BotCreateBindCodeParams): Promise<BotBindCodeResult>;
-  // Modified by ZCode: 增量自上游 aac47556——Bot 群/话题服务契约 10 方法（F8）。
-  replyToChannel?(
-    params: import("@zcode/shared").ChannelReplyHostRequest,
-  ): Promise<import("@zcode/shared").ChannelReplyResult>;
-  validateTopicResource?(params: import("./topicResource.js").TopicResourceRequest): Promise<void>;
-  readTopicResource?(
-    params: import("./topicResource.js").TopicResourceRequest,
-  ): Promise<import("@zcode/shared").ZCodePromptAttachment>;
   getGroupMemberNames?(params: { botId: string; chatId: string }): Promise<Record<string, string>>;
+  getBotStates(): Promise<BotContextState[]>;
   retryTopicPreparation?(params: {
     botId: string;
     chatId: string;
@@ -199,8 +201,6 @@ export interface IBotsService {
     threadId?: string;
   }): Promise<import("@zcode/shared").BotGroupDelivery>;
   retryPrivateDelivery?(params: { botId: string; deliveryId: string }): Promise<void>;
-  getBotStates(): Promise<BotContextState[]>;
-  getBotStates(): Promise<BotContextState[]>;
   resetBotState(contextKey: string): Promise<void>;
   /** 在 automation prompt 派发前订阅终态，并把结果回推到创建它的 Bot 会话。 */
   watchAutomationRun(params: BotAutomationRunWatchParams): Promise<void>;
@@ -213,3 +213,16 @@ export interface IBotsService {
 }
 
 export const IBotsService = createServiceDescriptor<IBotsService>(ServiceChannels.Bots);
+
+/** Host 负责把旧线路身份解析到当前 Source；不允许 services 猜测连接目录。 */
+export interface BotRemoteWorkspaceResolution {
+  workspacePath: string;
+  workspaceIdentity: string;
+  target: import("@zcode/shared").RemoteTarget;
+  /** 只有当前窗口存在在线 logical session 才有值，用于 attachment 换代隔离。 */
+  runtimeKey?: string;
+}
+export type BotRemoteWorkspaceResolver = (
+  workspace: { workspacePath: string; workspaceIdentity: string },
+  purpose: "lookup" | "reconnect",
+) => Promise<BotRemoteWorkspaceResolution | null>;

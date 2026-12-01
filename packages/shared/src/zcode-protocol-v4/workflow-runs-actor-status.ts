@@ -1,11 +1,10 @@
-// Modified by ZCode: 搬自上游 zai-org/ZCode aac47556 (Apache-2.0)；按本仓 docs/development/copy-and-format.md §3 去掉注释里的 markdown 强调，其余与上游一致。
 // ============================================================
-// actor 三态的派生（workflowRuns 归约的一条规则）
+// actor 三态的**派生**（workflowRuns 归约的一条规则）
 // ============================================================
 // 住在归约主文件之外，与 workflow-runs-concurrency.ts / -phases.ts / -started.ts / -caps.ts
 // 同一个理由（主文件的 max-lines 门），也同一条纪律：纯函数、无时钟、无 I/O。
 //
-// 为什么必须派生：引擎的 Boundary C 除了 `actor-created` 之外不发任何 actor 生命周期事件，
+// 为什么必须派生：引擎的 Boundary C 除了 `actor-created` 之外**不发任何 actor 生命周期事件**，
 // 所以「这个子代理在动吗、在等吗、干完了吗」没有事件可搬，只能由它名下节点的相位与 run 的
 // 终态推出来。每一条改动了 nodes 或 run.status 的事件之后都要重跑一遍这个函数。
 
@@ -29,7 +28,7 @@ function actorKey(siteId: string, ordinal: number): string {
  * `dispatched` 归 waiting 而不是 running：它是「会话就绪、首个请求尚未准入」的短暂相位，
  * 真正在跑由 node-executing 说。
  *
- * 状态没变的 actor 保持引用不变——键级增量按引用先判一遍"这条变了吗"，这里每次都造新对象
+ * 状态没变的 actor 保持**引用不变**——键级增量按引用先判一遍"这条变了吗"，这里每次都造新对象
  * 会让每条节点事件都把整张 actors 表搬上线。
  */
 export function withDerivedWorkflowActorStatuses(run: WorkflowRunState): WorkflowRunState {

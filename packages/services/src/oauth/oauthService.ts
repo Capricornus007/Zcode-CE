@@ -1,5 +1,6 @@
 /* eslint-disable max-lines -- OAuthService 集中维护 OAuth 会话生命周期和 provider 切换边界，当前 review 修复只收窄后台迁移写入条件。 */
 import { randomBytes } from "node:crypto";
+import { Emitter } from "@zcode/rpc";
 import {
   ApiError,
   formatLogPrefix,
@@ -10,25 +11,26 @@ import {
   type OAuthCachedSessionRestoreResult,
   type OAuthProviderId,
   type OAuthProviderMeta,
+  type OAuthSessionState,
   type OAuthStartResponse,
   type OAuthTokenSet,
   type OAuthUserProfile,
   type UserInfo,
   resolveJwtExpiration,
+  isCredentialDecryptError,
 } from "@zcode/shared";
-import type { OAuthSessionCredentialService } from "../credential/credential.js";
+import type { ICredentialService } from "../credential/credential.js";
 import { createServiceLogger } from "../logger/serviceLogger.js";
 import { readApiJson } from "../providers/api/apiJson.js";
 import type { IOAuthService } from "./oauth.js";
 import { isCurrentOAuthCredentialRequest } from "#src/oauth/oauthUnauthorizedRequest.js";
 import { hasOAuthAuthorizationCode, parseOAuthLoginAttribution } from "./callbackAttribution.js";
 import {
-  planOAuthProfileRefresh,
   refreshLegacyBigModelCachedProfile,
   withProviderProfileSchema,
 } from "./oauthProfileSchema.js";
 import { createOAuthProviderAdapters, type OAuthProviderAdapter } from "./providers/index.js";
-import { OAuthCredentialRepo, type OAuthCredentialSnapshot } from "./repo/oauthCredentialRepo.js";
+import { OAuthCredentialRepo } from "./repo/oauthCredentialRepo.js";
 import { createOAuthRuntimeConfig } from "./runtimeConfig.js";
 import {
   buildDesktopOAuthRedirectUriFromEnv,
@@ -38,6 +40,7 @@ import {
 /** OAuth 超时时间（5 分钟） */
 const OAUTH_TIMEOUT_MS = 5 * 60 * 1000;
 const COMPLETED_POLLING_STATE_GRACE_MS = 30 * 1000;
+const ZCODE_JWT_TOKEN_KEY = "zcodejwttoken";
 const log = (...args: unknown[]) =>
   console.log(formatLogPrefix("oauthService", process.pid), ...args);
 const serviceLog = createServiceLogger("oauthService");
@@ -47,11 +50,6 @@ interface PendingState {
   provider: OAuthProviderId;
   timeout: NodeJS.Timeout;
   phase: "awaiting-attribution-or-code" | "awaiting-code-after-attribution";
-  /**
-   * 发起登录时读到的会话快照：授权期间可能已有另一进程完成登录，
-   * 完成提交以它为 CAS 期望值，旧响应用过期快照提交必然失败（SPEC §7.3）。
-   */
-  snapshot: OAuthCredentialSnapshot;
   completionPromise?: Promise<OAuthCallbackResult | null>;
   polling?: {
     expiresAt: number;
@@ -120,7 +118,9 @@ function resolveInactiveOAuthProvider(provider: OAuthProviderId): OAuthProviderI
  * 在 host process 中运行，管理 OAuth 流程的完整生命周期。
  */
 export class OAuthService implements IOAuthService {
-  private readonly credentialService: OAuthSessionCredentialService;
+  private readonly sessionChanges = new Emitter<OAuthSessionState>();
+  readonly onDidChangeSession = this.sessionChanges.event;
+  private readonly credentialService: ICredentialService;
   private readonly repo: OAuthCredentialRepo;
   private readonly adapters = new Map<OAuthProviderId, OAuthProviderAdapter>();
   private readonly now: () => number;
@@ -142,10 +142,7 @@ export class OAuthService implements IOAuthService {
     state: string;
   } | null = null;
 
-  constructor(
-    credentialService: OAuthSessionCredentialService,
-    dependencies: OAuthServiceDependencies = {},
-  ) {
+  constructor(credentialService: ICredentialService, dependencies: OAuthServiceDependencies = {}) {
     this.credentialService = credentialService;
     this.now = dependencies.now ?? Date.now;
     this.onProviderLogout = dependencies.onProviderLogout;
@@ -164,6 +161,7 @@ export class OAuthService implements IOAuthService {
     this.repo = new OAuthCredentialRepo(credentialService, {
       providerIds: adapters.map((adapter) => adapter.providerId),
       onCorruptOAuthSessionCleared: async (providers) => {
+        this.sessionChanges.fire("signed-out");
         // 本地 OAuth 凭据解密失败后等价于强制 logout。
         // repo 只能清 OAuth 命名空间，派生的 Start/Coding Plan provider key 必须回到 service 层清理。
         await this.notifyProvidersLogout(providers);
@@ -201,14 +199,11 @@ export class OAuthService implements IOAuthService {
         "restoreCachedSession aborted: provider unavailable, clearing active provider:",
         activeProvider,
       );
-      await this.repo.clearActiveProvider();
+      await this.repo.setActiveProvider(null);
       return { status: "signed-out" };
     }
 
-    // 会话快照一次读全：active provider、profile 与共享 JWT 来自同一份明文，
-    // 三次分开读之间的窗口里发生的新登录不会拼出「旧 profile + 新 JWT」的组合。
-    const snapshot = await this.repo.captureSessionSnapshot([activeProvider]);
-    const profile = this.repo.readUserProfile(snapshot, activeProvider);
+    const profile = await this.repo.loadActiveUserProfile();
     if (!profile) {
       // zai / bigmodel 这类 OAuth token 生命周期很短，启动时如果强依赖远端 userinfo 校验，
       // 用户明明刚登录过，也会因为 access_token 过期被误判成未登录。
@@ -217,18 +212,43 @@ export class OAuthService implements IOAuthService {
       return { status: "signed-out" };
     }
 
-    // 启动缓存恢复只需要检查共享 zcode JWT；快照里虽有 provider access token，
-    // 但这里不消费它，BigModel profile 迁移仍留在后台，不阻塞首屏恢复链路。
-    const zcodeJwtToken = (this.repo.readZcodeJwtToken(snapshot) ?? "").trim();
-    if (zcodeJwtToken && resolveJwtExpiration(zcodeJwtToken, this.now()).kind === "expired") {
-      serviceLog.info("cached session invalidated because zcode JWT expired", {
+    // 业务 JWT 过期而共享 JWT 仍有效时，旧实现会恢复伪登录态；直接读两个凭据做本地检查，
+    // 不调用 loadActiveTokenSet，避免把后台 profile 迁移或网络请求带回首屏恢复链路。
+    let tokens: { key: string; value: string }[];
+    try {
+      tokens = await Promise.all(
+        [ZCODE_JWT_TOKEN_KEY, `oauth:${activeProvider}:access_token`].map(async (key) => ({
+          key,
+          value: (await this.credentialService.load(key))?.trim() ?? "",
+        })),
+      );
+    } catch (error) {
+      if (!isCredentialDecryptError(error)) throw error;
+      const cleared = await this.runSessionMutation(async () => {
+        // 损坏凭据清理也是会话写入；旧恢复须在队列内重读，不能删除已提交的新登录。
+        if (this.oauthSessionGeneration !== restoreGeneration) return false;
+        const currentTokens = await this.repo.loadCachedSessionTokens(activeProvider);
+        if (currentTokens !== null) return false;
+        this.oauthSessionGeneration += 1;
+        return true;
+      });
+      return cleared ? { status: "signed-out" } : this.restoreCachedSessionState();
+    }
+    const expired = tokens.find(
+      ({ value }) => value && resolveJwtExpiration(value, this.now()).kind === "expired",
+    );
+    const zcodeJwtToken = tokens[0]?.value ?? "";
+    if (expired) {
+      serviceLog.info("cached session invalidated because login JWT expired", {
         provider: activeProvider,
+        credentialKey: expired.key,
       });
       const invalidated = await this.invalidateExpiredCachedSession(
         restoreGeneration,
         activeProvider,
         profile,
-        zcodeJwtToken,
+        expired.value,
+        expired.key,
       );
       if (!invalidated) {
         return this.restoreCachedSessionState();
@@ -284,14 +304,12 @@ export class OAuthService implements IOAuthService {
     expectedProvider: OAuthProviderId,
     expectedProfile: OAuthUserProfile,
     expectedJwt: string,
+    credentialKey = ZCODE_JWT_TOKEN_KEY,
   ): Promise<boolean> {
     const invalidated = await this.runSessionMutation(async () => {
-      // 复核与清理必须基于同一份快照：先比快照再整组提交，提交时由 CAS 兜住两次读之间的写入，
-      // 旧恢复任务只能清理仍与其快照完全一致的会话，不能误删刚写入的新认证状态。
-      const snapshot = await this.repo.captureSessionSnapshot([expectedProvider]);
-      const currentProvider = this.repo.readActiveProvider(snapshot);
-      const currentProfile = this.repo.readUserProfile(snapshot, expectedProvider);
-      const currentJwt = (this.repo.readZcodeJwtToken(snapshot) ?? "").trim();
+      const currentProvider = await this.repo.getActiveProvider();
+      const currentProfile = await this.repo.loadUserProfile(expectedProvider);
+      const currentJwt = (await this.credentialService.load(credentialKey))?.trim() ?? "";
       if (
         this.oauthSessionGeneration !== expectedGeneration ||
         currentProvider !== expectedProvider ||
@@ -299,19 +317,16 @@ export class OAuthService implements IOAuthService {
         !isSameOAuthProfile(currentProfile, expectedProfile) ||
         currentJwt !== expectedJwt
       ) {
+        // 启动恢复读取过期凭据后，新登录或 provider 切换可能已经完成；
+        // 旧恢复任务只能清理仍与其快照完全一致的会话，不能误删刚写入的新认证状态。
         serviceLog.info("skipped stale expired JWT session invalidation", {
           provider: expectedProvider,
         });
         return false;
       }
-      const cleared = await this.repo.clearActiveSession(snapshot);
-      if (!cleared) {
-        serviceLog.info("skipped expired JWT invalidation: session changed during commit", {
-          provider: expectedProvider,
-        });
-        return false;
-      }
       this.oauthSessionGeneration += 1;
+      await this.repo.clearActiveSession();
+      this.sessionChanges.fire("signed-out");
       return true;
     });
     if (!invalidated) {
@@ -340,9 +355,8 @@ export class OAuthService implements IOAuthService {
         return null;
       }
 
-      const snapshot = await this.repo.captureSessionSnapshot([BIGMODEL_PROVIDER_ID]);
-      const activeProvider = this.repo.readActiveProvider(snapshot);
-      const currentProfile = this.repo.readUserProfile(snapshot, BIGMODEL_PROVIDER_ID);
+      const activeProvider = await this.repo.getActiveProvider();
+      const currentProfile = await this.repo.loadUserProfile(BIGMODEL_PROVIDER_ID);
       if (
         activeProvider !== BIGMODEL_PROVIDER_ID ||
         !currentProfile ||
@@ -354,7 +368,7 @@ export class OAuthService implements IOAuthService {
         return null;
       }
 
-      return this.repo.readTokenSet(snapshot, BIGMODEL_PROVIDER_ID);
+      return this.repo.loadTokenSet(BIGMODEL_PROVIDER_ID);
     });
   }
 
@@ -369,14 +383,13 @@ export class OAuthService implements IOAuthService {
         return;
       }
 
-      const snapshot = await this.repo.captureSessionSnapshot([BIGMODEL_PROVIDER_ID]);
-      const activeProvider = this.repo.readActiveProvider(snapshot);
+      const activeProvider = await this.repo.getActiveProvider();
       if (activeProvider !== BIGMODEL_PROVIDER_ID) {
         log("restoreCachedSession skipped stale BigModel profile migration:", activeProvider);
         return;
       }
 
-      const currentProfile = this.repo.readUserProfile(snapshot, BIGMODEL_PROVIDER_ID);
+      const currentProfile = await this.repo.loadUserProfile(BIGMODEL_PROVIDER_ID);
       if (!currentProfile || !isSameOAuthProfile(currentProfile, expectedCachedProfile)) {
         // BigModel 旧缓存迁移在后台完成，期间用户可能 logout、切到 ZAI，
         // 或重新登录 BigModel。只有当前缓存仍是启动时那份旧缓存时，旧迁移结果才允许落盘。
@@ -384,15 +397,7 @@ export class OAuthService implements IOAuthService {
         return;
       }
 
-      const committed = await this.repo.commitSessionChange(snapshot, {
-        providers: [{ provider: BIGMODEL_PROVIDER_ID, profile: nextProfile }],
-      });
-      if (!committed) {
-        // 复读与提交之间的写入由 CAS 拦下：旧迁移结果不能盖掉新登录写下的 profile。
-        log(
-          "restoreCachedSession skipped BigModel profile migration: session changed during commit",
-        );
-      }
+      await this.repo.saveUserProfile(BIGMODEL_PROVIDER_ID, nextProfile);
     });
   }
 
@@ -404,57 +409,65 @@ export class OAuthService implements IOAuthService {
     return next;
   }
 
-  /**
-   * 一次登录落盘 = 一次整组提交（SPEC §7.3）。
-   *
-   * 快照取自发起登录时（待授权期间可能已有另一进程完成登录），token / user_info /
-   * active provider 与旧 provider 的清理在同一 updateMany 里写入并轮换版本键：
-   * 提交前取消（assertCurrent 在锁内执行）不会留下半成品会话；快照过期则整组丢弃，
-   * 绝不用旧响应覆盖新登录。
-   *
-   * 不再做事后回滚：旧代码逐键写入后在取消时无条件写回旧值，反而会把期间完成的新登录覆盖掉；
-   * 原子提交后不存在半成品，唯一剩下的窗口是提交后瞬间取消 —— 那时登录已完成，按当前事实处理。
-   */
   private async persistOAuthSession(
     provider: OAuthProviderId,
     tokenSet: OAuthTokenSet,
     profile: OAuthUserProfile,
-    snapshot: OAuthCredentialSnapshot,
     isStillCurrent?: () => boolean,
   ): Promise<void> {
     const inactiveProvider = resolveInactiveOAuthProvider(provider);
-    const committed = await this.repo.commitSessionChange(
-      snapshot,
-      {
-        activeProvider: provider,
-        providers: [
-          // ZAI 与 BigModel 是互斥身份域：先清旧 provider 再写当前 token，
-          // 反序会让旧 provider 的清理删掉共享的 zcodejwttoken。
-          ...(inactiveProvider
-            ? [{ provider: inactiveProvider, tokenSet: null, profile: null }]
-            : []),
-          {
-            provider,
-            tokenSet,
-            profile: withProviderProfileSchema(provider, profile),
-          },
-        ],
-      },
-      isStillCurrent
-        ? {
-            assertCurrent: () => {
-              if (!isStillCurrent()) throw new Error("OAuth flow 已取消");
-            },
-          }
-        : {},
-    );
-    if (!committed) {
-      serviceLog.warn("discarded OAuth login result because the stored session changed", {
-        provider,
-      });
-      throw new Error("OAuth 登录结果已被更新的会话覆盖，请重新登录");
-    }
+    const previousTokenSet = await this.repo.loadTokenSet(provider);
+    const previousProfile = await this.repo.loadUserProfile(provider);
+    const previousInactiveTokenSet = inactiveProvider
+      ? await this.repo.loadTokenSet(inactiveProvider)
+      : null;
+    const previousInactiveProfile = inactiveProvider
+      ? await this.repo.loadUserProfile(inactiveProvider)
+      : null;
+    const previousActiveProvider = await this.repo.getActiveProvider();
+    const rollback = async () => {
+      if (previousTokenSet) await this.repo.saveTokenSet(provider, previousTokenSet);
+      else await this.repo.clearProvider(provider);
+      if (previousProfile) await this.repo.saveUserProfile(provider, previousProfile);
+      else await this.repo.clearUserProfile(provider);
+      if (inactiveProvider) {
+        if (previousInactiveTokenSet)
+          await this.repo.saveTokenSet(inactiveProvider, previousInactiveTokenSet);
+        else await this.repo.clearProvider(inactiveProvider);
+        if (previousInactiveProfile)
+          await this.repo.saveUserProfile(inactiveProvider, previousInactiveProfile);
+        else await this.repo.clearUserProfile(inactiveProvider);
+      }
+      if (previousActiveProvider) await this.repo.setActiveProvider(previousActiveProvider);
+      else await this.repo.setActiveProvider(null);
+    };
+    const assertCurrent = async () => {
+      if (isStillCurrent && !isStillCurrent()) {
+        await rollback();
+        throw new Error("OAuth flow 已取消");
+      }
+    };
     this.oauthSessionGeneration += 1;
+    if (inactiveProvider) {
+      await assertCurrent();
+      // ZAI 与 BigModel 是互斥身份域。切换 provider 时必须先清旧 provider，
+      // 再保存当前 token；反序会让 clearProvider 误删共享的 zcodejwttoken。
+      await this.repo.clearProvider(inactiveProvider);
+    }
+    await assertCurrent();
+    await this.repo.saveTokenSet(provider, tokenSet);
+    await assertCurrent();
+    await this.repo.saveUserProfile(provider, withProviderProfileSchema(provider, profile));
+    await assertCurrent();
+    await this.repo.setActiveProvider(provider);
+    if (isStillCurrent && !isStillCurrent()) {
+      // active provider 写入无法被底层 credential IO 取消；失效 flow 不能仅按
+      // provider 清理，否则同 provider 的新 flow 可能被旧 flow 误删。
+      await rollback();
+      throw new Error("OAuth flow 已取消");
+    }
+    // 凭据是认证事实源；同账号重登也必须通知，不能等 renderer 的设置更新或成功计数。
+    this.sessionChanges.fire("signed-in");
   }
 
   private async runPendingSessionCompletion(
@@ -489,7 +502,6 @@ export class OAuthService implements IOAuthService {
         pending.provider,
         tokenSet,
         profile,
-        pending.snapshot,
         () => this.pendingState === pending,
       );
       if (this.pendingState === pending) {
@@ -551,13 +563,11 @@ export class OAuthService implements IOAuthService {
         "restoreSession aborted: provider unavailable, clearing active provider:",
         activeProvider,
       );
-      await this.repo.clearActiveProvider();
+      await this.repo.setActiveProvider(null);
       return null;
     }
 
-    // 恢复链路的读也走会话快照：legacy 回填写回命名空间键时，以读到的同一份明文做 CAS。
-    const snapshot = await this.repo.captureSessionSnapshot([activeProvider]);
-    let tokenSet = this.repo.readTokenSet(snapshot, activeProvider);
+    let tokenSet = await this.repo.loadActiveTokenSet();
     if (!tokenSet && adapter.loadLegacyTokenSet) {
       log("restoreSession fallback: trying provider legacy token set:", activeProvider);
       tokenSet = await adapter.loadLegacyTokenSet((key) => this.credentialService.load(key));
@@ -566,10 +576,8 @@ export class OAuthService implements IOAuthService {
       // 这里在 provider 兼容读取成功后回填命名空间 key，避免每次启动都重复走 legacy 分支。
       if (tokenSet) {
         log("restoreSession fallback hit: migrating legacy token set:", activeProvider);
-        // 回填写回命名空间键；失败（别的会话刚改了同一组键）不算错误，下次启动再试。
-        await this.repo.commitSessionChange(snapshot, {
-          providers: [{ provider: activeProvider, tokenSet }],
-        });
+        await this.repo.saveActiveTokenSet(tokenSet);
+        await this.repo.saveTokenSet(activeProvider, tokenSet);
       }
     }
 
@@ -582,13 +590,9 @@ export class OAuthService implements IOAuthService {
       return null;
     }
 
-    // Modified by ZCode: 自上游 zai-org/ZCode v3.18.2 (fec97590, Apache-2.0) 并入主身份 CAS 判定 ——
-    // 主身份基线在发请求前读一次：远端返回后要与"发起刷新时看到的可信主体"比较。
-    const cachedProfile = this.repo.readUserProfile(snapshot, activeProvider);
-    let fetchedProfile: OAuthUserProfile;
     try {
       log("restoreSession validating token with provider userinfo endpoint:", activeProvider);
-      fetchedProfile = await this.runWithAdapterError(adapter, () =>
+      const profile = await this.runWithAdapterError(adapter, () =>
         adapter.fetchUserInfo!(tokenSet, {
           providerId: activeProvider,
           state: "",
@@ -596,6 +600,11 @@ export class OAuthService implements IOAuthService {
           now: this.now,
         }),
       );
+
+      await this.repo.saveActiveUserProfile(withProviderProfileSchema(activeProvider, profile));
+      await this.repo.setActiveProvider(activeProvider);
+      log("restoreSession validated:", activeProvider, profile.id);
+      return toUserInfo(profile);
     } catch (error) {
       const normalized = adapter.normalizeError(error);
 
@@ -611,52 +620,6 @@ export class OAuthService implements IOAuthService {
 
       throw normalized;
     }
-
-    // 远端 userinfo 只拥有展示字段。落盘前在会话串行队列内重读快照：期间若发生新登录、退出
-    // 或 provider 切换，旧刷新结果不能覆盖新会话，更不能把主身份换成业务账号。
-    const persistedProfile = await this.runSessionMutation(async () => {
-      // 读-改-写用同一份快照：合并基线与 CAS 期望值是同一份明文，两次读之间的写入只会让提交失败。
-      const current = await this.repo.captureSessionSnapshot([activeProvider]);
-      if (this.repo.readActiveProvider(current) !== activeProvider) {
-        log("restoreSession skipped: session changed while validating profile");
-        return null;
-      }
-      const currentProfile = this.repo.readUserProfile(current, activeProvider);
-      const plan = planOAuthProfileRefresh({
-        provider: activeProvider,
-        cachedProfile,
-        currentProfile,
-        fetchedProfile,
-      });
-      if (plan.action === "require-relogin") {
-        log("restoreSession requires relogin:", activeProvider, plan.reason);
-        return null;
-      }
-      if (plan.action === "reject") throw plan.error;
-      // 远端结果与缓存完全一致时（常见于 BigModel 拿不到业务 userinfo 的哨兵回退）不落盘：
-      // 写入会给旧缓存盖上 schema 版本，反而让之后一次真正的展示名迁移被跳过。
-      if (currentProfile && isSameOAuthProfile(plan.profile, currentProfile)) {
-        log("restoreSession profile unchanged, skip write:", activeProvider);
-        return plan.profile;
-      }
-      const committed = await this.repo.commitSessionChange(current, {
-        providers: [
-          {
-            provider: activeProvider,
-            profile: withProviderProfileSchema(activeProvider, plan.profile),
-          },
-        ],
-      });
-      if (!committed) {
-        // 提交期间另一会话改了同一组键：按当前存储重新读取，绝不覆盖别人的结果。
-        log("restoreSession profile refresh discarded: session changed during commit");
-        return await this.repo.loadUserProfile(activeProvider);
-      }
-      return plan.profile;
-    });
-    if (!persistedProfile) return null;
-    log("restoreSession validated:", activeProvider, persistedProfile.id);
-    return toUserInfo(persistedProfile);
   }
 
   async startOAuth(provider: OAuthProviderId): Promise<OAuthStartResponse> {
@@ -677,8 +640,6 @@ export class OAuthService implements IOAuthService {
     const startGeneration = ++this.oauthFlowStartGeneration;
     this.oauthFlowStartProvider = provider;
     this.clearPendingState();
-    // 待授权期间另一进程可能已完成登录：快照在发起时取，完成提交时用它做 CAS 期望值。
-    const snapshot = await this.repo.captureSessionSnapshot([provider]);
     const pollToken = randomBytes(32).toString("hex");
     const initUrl = buildZCodeApiUrlFromEnv(this.env, "/api/v1/oauth/cli/init");
     const envelope = await readApiJson<OAuthFlowEnvelope>(this.apiClient, initUrl, {
@@ -751,7 +712,6 @@ export class OAuthService implements IOAuthService {
       provider: adapter.providerId,
       timeout,
       phase: "awaiting-attribution-or-code",
-      snapshot,
       polling: {
         expiresAt,
         flowId,
@@ -904,12 +864,10 @@ export class OAuthService implements IOAuthService {
 
     // 同窗口快速连续点击不同 provider 时，旧 state 如果不先取消，
     // 两条并发流程会共享同一回调通道，导致后回调抢占前回调并触发 state 错配。
-    const snapshot = await this.runSessionMutation(async () => {
+    await this.runSessionMutation(async () => {
       this.oauthFlowStartGeneration += 1;
       this.oauthFlowStartProvider = null;
       this.clearPendingState();
-      // 发起时读会话快照：待授权期间另一进程可能完成登录，完成提交以它为 CAS 期望值。
-      return await this.repo.captureSessionSnapshot([adapter.providerId]);
     });
 
     const state = randomBytes(32).toString("hex");
@@ -924,7 +882,6 @@ export class OAuthService implements IOAuthService {
       provider: adapter.providerId,
       timeout,
       phase: "awaiting-attribution-or-code",
-      snapshot,
     };
 
     const authorizeUrl = adapter.buildAuthorizeUrl({
@@ -1040,6 +997,7 @@ export class OAuthService implements IOAuthService {
   }
 
   async refreshToken(provider?: OAuthProviderId): Promise<void> {
+    const generation = this.oauthSessionGeneration;
     const targetProvider = await this.resolveProvider(provider);
     if (!targetProvider) {
       throw new Error("当前没有可用的登录 provider");
@@ -1057,10 +1015,7 @@ export class OAuthService implements IOAuthService {
       throw new Error("只能刷新当前 App 登录 provider，请重新登录");
     }
 
-    // 刷新同样是「读快照 → 系统交互 → 整组提交」：期望值必须取发请求之前的快照，
-    // 否则等待期间另一进程完成的刷新/登录会被这次旧响应覆盖回去。
-    const snapshot = await this.repo.captureSessionSnapshot([targetProvider]);
-    const tokenSet = this.repo.readTokenSet(snapshot, targetProvider);
+    const tokenSet = await this.repo.loadActiveTokenSet();
     if (!tokenSet?.refreshToken) {
       throw new Error("当前账号缺少 refresh_token，请重新登录");
     }
@@ -1076,15 +1031,14 @@ export class OAuthService implements IOAuthService {
 
     await this.runSessionMutation(async () => {
       // 刷新写回若绕过会话队列，会插入 401 的核对/清理窗口，或在退出后复活凭据。
-      // 退出、切号或新登录都会轮换版本键，因此这里的提交会被整组拒绝而不是写回旧 token。
-      const committed = await this.repo.commitSessionChange(snapshot, {
-        providers: [{ provider: targetProvider, tokenSet: refreshed }],
-      });
-      if (!committed) {
-        serviceLog.info("discarded OAuth refresh result because the stored session changed", {
-          provider: targetProvider,
-        });
-      }
+      if (
+        this.oauthSessionGeneration !== generation ||
+        (await this.repo.getActiveProvider()) !== targetProvider ||
+        (await this.credentialService.load(`oauth:${targetProvider}:access_token`)) !==
+          tokenSet.accessToken
+      )
+        return;
+      await this.repo.saveActiveTokenSet(refreshed);
     });
   }
 
@@ -1104,15 +1058,15 @@ export class OAuthService implements IOAuthService {
     const result = await this.runSessionMutation(async () => {
       // 异步分类的 true 不是清理授权；凭据复核与清理必须和登录写入共用队列。
       if (isCurrent && !(await isCurrent())) return null;
-      // 一份快照同时给出 active provider 与账号身份：分开读会在两次读之间把两个账号拼在一起。
-      const snapshot = await this.repo.captureSessionSnapshot();
-      const activeProvider = this.repo.readActiveProvider(snapshot);
+      const activeProvider = await this.repo.getActiveProvider();
       // 合并边界：清理前保留原账号身份，不能退回仅按平台清理或在退出后再猜身份。
       const accountIdentity = activeProvider
-        ? (this.repo.readUserProfile(snapshot, activeProvider)?.id ?? null)
+        ? ((await this.repo.loadUserProfile(activeProvider))?.id ?? null)
         : null;
       this.oauthSessionGeneration += 1;
       await this.repo.clearActiveSession();
+      // 登出已生效：后续 provider/设置清理即使失败，也必须先撤销已认证的远控连接。
+      this.sessionChanges.fire("signed-out");
       return { activeProvider, accountIdentity };
     });
     if (!result) return false;
@@ -1136,16 +1090,16 @@ export class OAuthService implements IOAuthService {
     }
 
     const loggedOutIdentity = await this.runSessionMutation(async () => {
-      const snapshot = await this.repo.captureSessionSnapshot([provider]);
-      const activeProvider = this.repo.readActiveProvider(snapshot);
+      const activeProvider = await this.repo.getActiveProvider();
       if (provider !== activeProvider) {
         return undefined;
       }
-      const accountIdentity = this.repo.readUserProfile(snapshot, provider)?.id ?? null;
+      const accountIdentity = (await this.repo.loadUserProfile(provider))?.id ?? null;
       this.oauthSessionGeneration += 1;
       // ZAI/BigModel provider 的 Unlink 已收敛为 App logout。
       // 只有当前 active provider 才代表登录事实，避免旧 unlink 路径误删非当前 provider token。
       await this.repo.clearActiveSession();
+      this.sessionChanges.fire("signed-out");
       return accountIdentity;
     });
     if (loggedOutIdentity !== undefined) {
@@ -1157,13 +1111,13 @@ export class OAuthService implements IOAuthService {
   async logoutAll(): Promise<void> {
     const providers = [...this.adapters.keys()];
     const accountIdentities = await this.runSessionMutation(async () => {
-      const snapshot = await this.repo.captureSessionSnapshot(providers);
       const identities = new Map<OAuthProviderId, string | null>();
       for (const provider of providers) {
-        identities.set(provider, this.repo.readUserProfile(snapshot, provider)?.id ?? null);
+        identities.set(provider, (await this.repo.loadUserProfile(provider))?.id ?? null);
       }
       this.oauthSessionGeneration += 1;
       await this.repo.clearAll(providers);
+      this.sessionChanges.fire("signed-out");
       return identities;
     });
     await this.cancelPending();
@@ -1266,7 +1220,7 @@ export class OAuthService implements IOAuthService {
  * 工厂函数：创建 OAuthService 实例
  */
 export function createOAuthService(
-  credentialService: OAuthSessionCredentialService,
+  credentialService: ICredentialService,
   dependencies: Omit<OAuthServiceDependencies, "adapters"> = {},
 ): OAuthService {
   return new OAuthService(credentialService, {

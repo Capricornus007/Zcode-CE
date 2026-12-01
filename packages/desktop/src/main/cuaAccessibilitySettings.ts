@@ -20,12 +20,12 @@ import type {
 } from "@zcode/shared";
 import { createDesktopCuaHelperInstaller } from "./desktopCuaHelperInstaller.js";
 
-const MACOS_ACCESSIBILITY_SETTINGS_URL =
+export const MACOS_ACCESSIBILITY_SETTINGS_URL =
   "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
-const MACOS_SCREEN_RECORDING_SETTINGS_URL =
+export const MACOS_SCREEN_RECORDING_SETTINGS_URL =
   "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
 
-interface OpenCuaAccessibilitySettingsOptions {
+export interface OpenCuaAccessibilitySettingsOptions {
   initialPermission?: CuaPermissionKind;
   requiredPermissions?: CuaPermissionKind[];
   env?: NodeJS.ProcessEnv;
@@ -78,7 +78,7 @@ function messageOf(error: unknown): string {
 // inode change time，用户态无法回拨），任何对 Mach-O / 签名清单 / Info.plist 的替换都会改变指纹。prepare
 // 时抓一次，dragstart 前同步比对，不符即拒拖 + 清缓存重新 prepare。残留仅剩比对与 startDrag 之间的
 // 微秒级窗口（与 launch 路径 verifyInstalled→launch 同源、同量级）。
-type CuaHelperBundleFingerprint = string;
+export type CuaHelperBundleFingerprint = string;
 
 function statSignature(path: string): string {
   try {
@@ -114,7 +114,7 @@ function bundleTreeFingerprint(root: string, maxEntries = 512): string {
   return parts.join(",");
 }
 
-function captureCuaHelperBundleFingerprint(appPath: string): CuaHelperBundleFingerprint {
+export function captureCuaHelperBundleFingerprint(appPath: string): CuaHelperBundleFingerprint {
   const parts = [
     `app=${statSignature(appPath)}`,
     `sig=${statSignature(join(appPath, "Contents", "_CodeSignature", "CodeResources"))}`,
@@ -205,14 +205,15 @@ async function verifyHelperPermissionIdentityUnchanged(
 
 /**
  * installer 侧 logger 契约：首个参数是 traceId（main 侧不需要，转发时丢弃），其余原样转发。
- * CuaHelperInstallerOptions["logger"] 在 @zcode/zcode-cua 的 .d.ts 里是 unknown，
- * 直接把 NonNullable<unknown> 当返回类型会让对象字面量失去上下文类型（TS7006/TS7019），故在此显式声明。
+ * 3.16.1 合并：@zcode/zcode-cua 的安装器 logger 已定型为 BrokerLogger（traceId:
+ * string | undefined，见 broker-server.d.ts），本接口与其对齐；traceId 收窄会让
+ * 参数型逆变检查失败（CuaHelperInstallerLogger 不能赋给 BrokerLogger）。
  */
 interface CuaHelperInstallerLogger {
-  debug(traceId: string, ...args: unknown[]): void;
-  info(traceId: string, ...args: unknown[]): void;
-  warn(traceId: string, ...args: unknown[]): void;
-  error(traceId: string, ...args: unknown[]): void;
+  debug(traceId: string | undefined, ...args: unknown[]): void;
+  info(traceId: string | undefined, ...args: unknown[]): void;
+  warn(traceId: string | undefined, ...args: unknown[]): void;
+  error(traceId: string | undefined, ...args: unknown[]): void;
 }
 
 function toInstallerLogger(
@@ -572,7 +573,7 @@ export async function openCuaPermissionOnboarding(
 // 自动进入 TCC 列表）。弹窗被摘除后，拖拽重新成为 Helper 进入权限列表的**唯一**途径，
 // 故恢复本函数。openCuaAccessibilitySettings（旧确认弹窗频道）不恢复，它已被 onboarding 取代。
 
-interface PrepareCuaHelperPermissionDragOptions {
+export interface PrepareCuaHelperPermissionDragOptions {
   env?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
   logger?: OpenCuaAccessibilitySettingsOptions["logger"];

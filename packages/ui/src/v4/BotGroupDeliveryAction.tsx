@@ -1,3 +1,4 @@
+import { DeliveryContext } from "@/v4/botGroupDeliveryContext.js";
 import { useContext, useMemo, type ReactNode } from "react";
 import { CircleAlertIcon } from "lucide-react";
 import type { BotGroupDelivery } from "@zcode/shared";
@@ -26,6 +27,7 @@ export function BotGroupDeliveryProvider({
   workspaceIdentity?: string;
   children: ReactNode;
 }) {
+  // 同一任务只订阅一次群状态，历史回复不各自请求全量 Bot 状态。
   const { context, provider, busyId, retry, reconcile, retryPreparation } = useBotGroupTask(
     taskId,
     workspacePath,
@@ -78,6 +80,7 @@ export function BotGroupDeliveryAction({
   onReconcile: (id: string, received: boolean) => void;
 }) {
   const { intl } = useZCodeIntl();
+  // Bug 原因：任务级恢复面板与队列浮层重叠，还重复展示正文；只在已关联轮次的操作栏展示。
   const unresolved = results.filter(
     (result) =>
       result.sourceCommandId &&

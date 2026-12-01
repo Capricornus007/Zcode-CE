@@ -1,4 +1,3 @@
-// Modified by ZCode: 逐字节搬运自上游 aac47556；#src 别名按 CE 布局改写为相对路径（local modification，仅路径重写）。
 import type {
   BotActor,
   BotConfig,
@@ -54,7 +53,7 @@ export interface BotProviderAdapter {
     bot: BotConfig,
     target: { messageId: string; chatId: string; threadId: string },
     signal?: AbortSignal,
-  ): Promise<import("../topicResource.js").TopicResourceMessage>;
+  ): Promise<import("#src/bots/topicResource.js").TopicResourceMessage>;
   resolveTopic?(
     bot: BotConfig,
     actor: BotActor,
@@ -78,7 +77,7 @@ export interface BotProviderAdapter {
   updateInputReaction?(
     bot: BotConfig,
     messageId: string,
-    state: import("../providers/groupInputReaction.js").GroupInputReaction,
+    state: import("#src/bots/providers/groupInputReaction.js").GroupInputReaction,
   ): Promise<void>;
   sendTyping?(bot: BotConfig, target: BotTypingTarget): Promise<void>;
   startTyping?(bot: BotConfig, target: BotTypingTarget): Promise<void>;

@@ -1,6 +1,4 @@
-// Modified by ZCode: F6 A-prime(task-22) —— 采用上游 3.15.1 版后做了代码级 reconcile(见 task-22 提交), Apache-2.0。
 import type { WorkflowRunPendingQuestion, WorkflowRunState } from "@zcode/shared/zcode-protocol-v4";
-import type { ReactNode } from "react";
 import { laneDisplayName } from "@/components/workflow-graph/lane-name.js";
 import { phaseDisplayName } from "@/components/workflow-graph/phase-name.js";
 import type { WorkflowCausalityGraphData } from "@/components/workflow-graph/types.js";
@@ -34,7 +32,7 @@ type FormatMessage = (
 export interface PhasePillRenderers {
   nameOf: (pill: TimelinePill) => string;
   pillProps: (pill: TimelinePill) => Parameters<typeof WorkflowAgentPill>[0];
-  renderPill: (pill: TimelinePill) => ReactNode;
+  renderPill: (pill: TimelinePill) => JSX.Element;
 }
 
 export function phasePillRenderers({

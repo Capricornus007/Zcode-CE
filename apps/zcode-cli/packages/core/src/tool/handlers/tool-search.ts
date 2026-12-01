@@ -1,6 +1,7 @@
 import { NATIVE_TOOL_SEARCH_DESCRIPTION } from "../search/description.js";
 import {
   TOOL_SEARCH_NAME,
+  LOCAL_TOOL_SEARCH_NAME,
   ToolSearchInputJsonSchema,
   ToolSearchInputSchema,
   ToolSearchOutputJsonSchema,

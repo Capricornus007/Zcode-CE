@@ -1,4 +1,3 @@
-// Modified by ZCode: ported from zai-org/ZCode v3.15.1 (aac47556, Apache-2.0) for CE 3.15.1-ce.1.
 import type { ExecutionShellSelection } from "@zcode/contracts";
 import { analyzeBashCommand } from "../bash-command-parser.js";
 import { analyzeCmdCommand } from "./cmd.js";

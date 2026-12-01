@@ -75,20 +75,6 @@ git checkout -- packages/ui/src/remoteControlPanelModel.ts packages/ui/src/Remot
    这样任何静默还原都能被立刻发现（本事故正是「33 pass → 该断言 0 命中」暴露的）。
 4. **归因顺序**：成员报「我的改动被还原」时，**Lead 应先自查自己是否执行过回退类命令**，
    再怀疑其他成员。本事故 Lead 的第一反应是怀疑 f1/f2 的写范围冲突，方向错了。
-5. **`git clean` / 批量删未跟踪文件与 §4.1 同罪**（2026-10-13 v3.15.1 轮近事故）：某成员在共享主检出跑
-   `git clean -fd` 类命令，**静默删除了另一成员正在写的未跟踪新文件**（guarded/ 目录与 app-tools.ts），
-   靠成员自证「文件重建+验证」才无损失。**并行期间禁止在共享检出跑 `git clean -fd`、`git checkout .`、
-   `git stash push -u` 等清未跟踪/批量回退类命令**；自己的判别实验一律在 fresh worktree（§七）里做，
-   用完 `git worktree remove`；确实要删自己造成的未跟踪文件时**逐文件 rm 并声明清单**。
-
-   **程序化等价物的具体机制（同轮自证 RCA）**：把「回退到 HEAD」写成脚本时，同样的删除会以
-   更隐蔽的方式发生——
-   - `git status --porcelain` 把**未跟踪整目录折叠为单条目录项**（如 `?? path/to/dir/`）；
-   - 快照阶段对目录 `readFile` 必然失败，若失败即跳过则**该目录没有任何备份**；
-   - 回退阶段对未跟踪条目执行 `rm { recursive: true, force: true }` 会**整目录递归删除**，
-     连同其他成员在该目录下正在写的未跟踪文件，**静默无报错**。
-     ⇒ 结论：`git clean -fd`、`git checkout .`、`git stash push -u` 与**自写的 rm 回退脚本**
-     一律禁止（程序化等价物与命令行等价物同罪）；判别实验只用 §七 的 fresh worktree。
 
 ## 五、与之同源的另一类事故：把失败伪装成成功
 

@@ -1,4 +1,3 @@
-// Modified by ZCode: F6 A-prime(task-22) —— 采用上游 3.15.1 版后做了代码级 reconcile(见 task-22 提交), Apache-2.0。
 import { useMemo, useState } from "react";
 import {
   MessageCircleQuestionIcon,
@@ -6,7 +5,8 @@ import {
   SlidersHorizontalIcon,
   SquareIcon,
 } from "lucide-react";
-import { TID_CHAT_WORKFLOW_RUN_DIGEST, testId } from "@zcode/shared";
+import { TID_CHAT_WORKFLOW_RUN_DIGEST } from "@zcode/shared";
+import { testId } from "@zcode/shared/test-ids";
 import type { WorkflowRunState } from "@zcode/shared/zcode-protocol-v4";
 import { cn } from "@/components/lib/utils.js";
 import { Button } from "@/components/ui/button.js";
@@ -14,8 +14,10 @@ import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import type { WorkflowCausalityGraphData } from "@/components/workflow-graph/types.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import type { WorkflowRunCardSummary } from "@/ToolCallBlocks/fileSummaryTypes.js";
+import type { HoleLabels } from "./timeline-holes.js";
 import { buildWorkflowTimeline, type TimelinePill } from "./timeline-model.js";
 import { workflowCardDetail } from "./timeline-summary.js";
+import { HolesWaitingChip } from "./WorkflowHoleParts.js";
 import {
   WORKFLOW_RUN_ENDED_KIND_ID,
   WorkflowCardHeader,
@@ -28,6 +30,7 @@ import {
   type WorkflowRunSettingsHost,
 } from "./WorkflowRunSettingsPopover.js";
 import { timelineHeight, WorkflowTimeline } from "./WorkflowTimeline.js";
+import { WorkflowTruncatedNotice } from "./WorkflowTruncatedNotice.js";
 
 /** 下方运行卡默认展开，无箭头但仍可收起；状态由标题表达。 */
 export interface WorkflowRunDigestProps {
@@ -35,6 +38,8 @@ export interface WorkflowRunDigestProps {
   runId: string;
   /** 该 run 的发起图（按发起 toolCallId 查到）；缺席即画不出阶段线（行窗口没带发起行）。 */
   graph: WorkflowCausalityGraphData | undefined;
+  /** 补全过的留白的名字与类型（补全行入参），头的文字从它取（投影没记类型时）。 */
+  holeLabels?: HoleLabels;
   /**
    * 活投影的联接摘要。缺席 = run 不在投影里（八条上限淘汰 / 冷恢复无 journal 命中）：卡退成中性单行
    * ——种类词「工作流已结束」、无灯无轨道无 Cancel / Resume，只留 ⤢（侧板会说「不再实时追踪」）。
@@ -62,7 +67,7 @@ export interface WorkflowRunDigestProps {
   onOpenArtifact?: (artifactId: string) => void;
   /**
    * providerId → provider 名（宿主从会话的模型清单给，见 useWorkflowSubagentModelProviderName）。
-   * 缺席即拼名退回裸 modelId——永远不显示 providerId（团队套餐的它是一个 UUID）。
+   * 缺席即拼名退回裸 modelId——**永远不显示 providerId**（团队套餐的它是一个 UUID）。
    */
   subagentModelProviderName?: (providerId: string) => string | undefined;
   /**
@@ -76,6 +81,7 @@ export interface WorkflowRunDigestProps {
 
 export function WorkflowRunDigest({
   graph,
+  holeLabels,
   name,
   onOpenArtifact,
   onOpenPill,
@@ -98,9 +104,9 @@ export function WorkflowRunDigest({
   const model = useMemo(
     () =>
       graph !== undefined && graph.steps.length > 0 && run !== undefined
-        ? buildWorkflowTimeline(graph, run)
+        ? buildWorkflowTimeline(graph, run, holeLabels)
         : undefined,
-    [graph, run],
+    [graph, holeLabels, run],
   );
   const hasRail = model !== undefined && model.stations.length > 0;
   const shown = useMemo(
@@ -123,7 +129,7 @@ export function WorkflowRunDigest({
   };
 
   const format = intl.formatMessage.bind(intl);
-  // 卡上刻意不画 lineage：
+  // 卡上刻意**不**画 lineage：
   // 「调整自 / 已被替代」两句只在详情页与确认窗说；卡只换种类词——卡上太吵。
   // 细节串的最后一段是子代理模型名（没指定过模型就没有这一段），强度与规范串进 tooltip。
   const cardDetail = workflowCardDetail(format, model, graph, run, subagentModelProviderName);
@@ -162,6 +168,19 @@ export function WorkflowRunDigest({
         <MessageCircleQuestionIcon aria-hidden className="size-3" />
         {questionsLabel}
       </button>
+    );
+  // 「{n} 处留白待补全」（docs/dynamic-workflow/presentation.md「Holes on the timeline」）：笔芯片，落在问题
+  // 芯片的槽位上，两枚可以同时在；点它开整个 run。
+  const holesWaiting = (run?.holes ?? []).filter((hole) => hole.state === "waiting").length;
+  const leading =
+    questions === undefined && holesWaiting === 0 ? undefined : (
+      <>
+        {questions}
+        <HolesWaitingChip
+          count={holesWaiting}
+          {...(onOpenRun === undefined ? {} : { onOpen: () => onOpenRun() })}
+        />
+      </>
     );
   const resume =
     summary?.resumable === true && onResume !== undefined ? (
@@ -226,7 +245,7 @@ export function WorkflowRunDigest({
         {...(cardDetail?.title === undefined ? {} : { detailTitle: cardDetail.title })}
         expanded={expanded}
         kind={kind}
-        leading={questions}
+        leading={leading}
         live={live}
         name={name}
         trailing={
@@ -255,11 +274,23 @@ export function WorkflowRunDigest({
             {...(onOpenWorkspace === undefined ? {} : { onOpenWorkspace })}
             {...(onOpenRun === undefined
               ? {}
-              : { onOpenMore: (station) => onOpenRun({ phaseId: station.id }) })}
+              : {
+                  onOpenMore: (station) => onOpenRun({ phaseId: station.id }),
+                  // 补全的头：开侧板、落到它写下的第一站（那一站的节头就是补全的标题）。
+                  onOpenFill: (fill) => {
+                    const first = shown.stations[fill.from];
+                    if (first !== undefined) onOpenRun({ phaseId: first.id });
+                  },
+                })}
           />
         </div>
       )}
-      {/* 产物条：run 的交付物，收起与展开态都在——它是收据上最有用的一行。 */}
+      {/* 时间线下的那一句「仅展示 n/m 步的详情」：表头的计数已经是真实步数，这一行只说
+          停在界上的是**详情**。收起态也在——它解释的是上面那些数，不是药丸。
+          没有轨道的卡（行窗口里翻不到发起行）按规范是**单行**，也没有任何计数可供限定，
+          这一句跟着一起缺席。 */}
+      {hasRail ? <WorkflowTruncatedNotice run={run} testId="workflow-digest-truncated" /> : null}
+      {/* 产物条（追记「产物药丸」）：run 的交付物，收起与展开态都在——它是收据上最有用的一行。 */}
       {run?.artifacts !== undefined && run.artifacts.length > 0 ? (
         <WorkflowArtifactStrip
           artifacts={run.artifacts}

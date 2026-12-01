@@ -1,15 +1,18 @@
-import { createRootTraceContext, type TraceContext, type TurnId } from "@zcode/contracts";
+import type { TraceContext, TurnId } from "@zcode/contracts";
+import { createRootTraceContext } from "@zcode/contracts";
 import { createDenyPermissionBroker } from "../../permission/broker.js";
 import type { ToolSchedule } from "../scheduler.js";
-import type { ExecutableToolCall, ToolBatchEvent, ToolExecutionResult } from "../types.js";
+import type {
+  ExecutableToolCall,
+  ToolBatchEvent,
+  ToolEntry,
+  ToolExecutionResult,
+} from "../types.js";
 import { BackgroundTaskTracker } from "./background-tasks.js";
 import { executeToolBatch, executeToolSchedule } from "./batch-runner.js";
 import { executeToolCall } from "./call-runner.js";
-// Modified by ZCode:F5 mcp-ui 消费侧：authorizeAppTool 复用主执行链的校验与权限件。
 import { runPreToolUseHooks } from "./hook-flow.js";
-import { resolveToolPermission } from "./permission-flow.js";
-import { validateInput } from "./validation.js";
-import type { ToolEntry } from "../types.js";
+import { areReadsDeniedWithoutPrompt, resolveToolPermission } from "./permission-flow.js";
 import type {
   ToolBatchExecuteOptions,
   ToolExecuteOptions,
@@ -17,10 +20,13 @@ import type {
   ToolExecutorDeps,
   ToolExecutorOptions,
 } from "./types.js";
+import { validateInput } from "./validation.js";
 
 export class ToolExecutorImpl implements ToolExecutor {
   private readonly deps: ToolExecutorDeps;
   private readonly backgroundTasks: BackgroundTaskTracker;
+  /** 一个 runtime 一个执行器，序号在同一 assistant 内可比；删除、清空读取状态不影响它。 */
+  private readFileStateSnapshotCount = 0;
 
   constructor(options: ToolExecutorOptions) {
     this.deps = {
@@ -32,12 +38,15 @@ export class ToolExecutorImpl implements ToolExecutor {
       emitEvent: options.emitEvent,
       enqueueBackgroundTaskNotification: options.enqueueBackgroundTaskNotification,
       shouldEnqueueBackgroundTaskNotification: options.shouldEnqueueBackgroundTaskNotification,
+      registerResidencyBlockingWork: options.registerResidencyBlockingWork,
       sessionId: options.sessionId,
       turnId: options.turnId,
       defaultTimeoutMs: options.defaultTimeoutMs ?? 300000,
       permissionTimeoutMs: options.permissionTimeoutMs,
       logger: options.logger,
       backgroundTaskControlPort: options.backgroundTaskControlPort,
+      toolSearchControlPort: options.toolSearchControlPort,
+      kbSearchControlPort: options.kbSearchControlPort,
       executionPort: options.executionPort,
       browserControlPort: options.browserControlPort,
       browserDocumentationRoot: options.browserDocumentationRoot,
@@ -56,6 +65,7 @@ export class ToolExecutorImpl implements ToolExecutor {
       artifactStore: options.artifactStore,
       automationPort: options.automationPort,
       offPeakPort: options.offPeakPort,
+      topicResourcePort: options.topicResourcePort,
       sessionStore: options.sessionStore,
       sessionModePort: options.sessionModePort,
       workflowPort: options.workflowPort,
@@ -64,6 +74,7 @@ export class ToolExecutorImpl implements ToolExecutor {
       modelCatalogPort: options.modelCatalogPort,
       runtimeTaskRegistry: options.runtimeTaskRegistry,
       readFileState: options.readFileState ?? new Map(),
+      nextReadFileStateSnapshotIndex: () => this.readFileStateSnapshotCount++,
       hasLoadedSkill: options.hasLoadedSkill,
       subagentBackgroundBashMaxMs: options.subagentBackgroundBashMaxMs,
       bashShellSelection: options.bashShellSelection,
@@ -91,7 +102,6 @@ export class ToolExecutorImpl implements ToolExecutor {
     this.backgroundTasks = new BackgroundTaskTracker(this.deps);
   }
 
-  // Modified by ZCode:F5 mcp-ui。与 execute() 同一条权限链，但只到审批：返回审批后的输入。
   async authorizeAppTool(
     toolCall: ExecutableToolCall,
     entry: ToolEntry,
@@ -134,6 +144,14 @@ export class ToolExecutorImpl implements ToolExecutor {
       throw new Error(decision.result.error?.message ?? "Tool denied by host policy");
     return decision.executionInput;
   }
+
+  areReadsDeniedWithoutPrompt(
+    filePaths: readonly string[],
+    traceContext: TraceContext,
+  ): Promise<boolean[]> {
+    return areReadsDeniedWithoutPrompt(this.deps, filePaths, traceContext);
+  }
+
   execute(
     toolCall: ExecutableToolCall,
     options?: ToolExecuteOptions,

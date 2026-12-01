@@ -1,4 +1,3 @@
-// Modified by ZCode: 搬自上游 zai-org/ZCode aac47556 (Apache-2.0)；按本仓 docs/development/copy-and-format.md §3 去掉注释里的 markdown 强调，其余与上游一致。
 // ============================================================
 // CreateWorkflow 的工具卡 display 载荷（rows.ts 的 toolCallDisplaySchema 成员）
 // ============================================================
@@ -16,7 +15,7 @@ import { z } from "zod";
 //
 // 名字只在运行时成形（`` agent(`研究员${i + 1}`) ``）时静态能拿到的形状：第一个洞之前的
 // 字面量（head）与最后一个洞之后的字面量（tail）。至少一个在场，两者都已 trim 且含实义字符。
-// 只搬数据：渲染成「研究员…」的省略号由 name-pattern.ts 在渲染时加，投影里不存文案
+// 只搬**数据**：渲染成「研究员…」的省略号由 name-pattern.ts 在渲染时加，投影里不存文案
 // （与匿名兜底同一道理——见 lane-name.ts 头部）。
 const namePatternSchema = z
   .object({

@@ -1,4 +1,3 @@
-// Modified by ZCode: 搬自上游 zai-org/ZCode aac47556 (Apache-2.0);插件 UI 沙箱(F5),与上游一致,仅随本仓 shared/构建入口路径调整。
 // Gen UI parameter-control runtime; see the Visualize LICENSE.md.
 /* oxlint-disable max-lines -- Keep parameter binding and registration lifecycle in one runtime. */
 // The annotations callback is private to this module, not a page tool API.
@@ -17,7 +16,9 @@ export function installGenUiTweakRuntime(callTool) {
       .catch(() => null);
   const liveTarget = (panel) => {
     const target = panel.target.deref();
-    return target?.isConnected && target.ownerDocument === document ? target : null;
+    return target?.isConnected && target.ownerDocument === document
+      ? target
+      : null;
   };
 
   function owners() {
@@ -34,7 +35,9 @@ export function installGenUiTweakRuntime(callTool) {
   function isValue(control, value) {
     switch (control.type) {
       case "range":
-        return Number.isFinite(value) && value >= control.min && value <= control.max;
+        return (
+          Number.isFinite(value) && value >= control.min && value <= control.max
+        );
       case "color":
         return (
           typeof value === "string" &&
@@ -44,7 +47,8 @@ export function installGenUiTweakRuntime(callTool) {
         return typeof value === "boolean";
       case "select":
         return (
-          typeof value === "string" && control.options.some((option) => option.value === value)
+          typeof value === "string" &&
+          control.options.some((option) => option.value === value)
         );
       default:
         return false;
@@ -90,7 +94,9 @@ export function installGenUiTweakRuntime(callTool) {
       }
       for (const edit of change.annotationControlChanges) {
         const binding = panel.bindings.get(edit.callback);
-        const control = panel.accepted.find((candidate) => candidate.callback === edit.callback);
+        const control = panel.accepted.find(
+          (candidate) => candidate.callback === edit.callback,
+        );
         if (
           binding != null &&
           control != null &&
@@ -185,7 +191,9 @@ export function installGenUiTweakRuntime(callTool) {
     panel.disposed = true;
     if (panels.delete(panel.id)) {
       syncPreviews();
-      void panel.pending.then(() => send({ type: "dispose", registrationId: panel.id }));
+      void panel.pending.then(() =>
+        send({ type: "dispose", registrationId: panel.id }),
+      );
     }
     panel.bindings.clear();
     panel.controls = [];
@@ -242,7 +250,10 @@ export function installGenUiTweakRuntime(callTool) {
       if (!this.supported) {
         return;
       }
-      if (!(container instanceof Element) || container.ownerDocument !== document) {
+      if (
+        !(container instanceof Element) ||
+        container.ownerDocument !== document
+      ) {
         throw new TypeError("Tweak needs a component element as its container");
       }
       let targetId = targetIds.get(container);
@@ -269,7 +280,11 @@ export function installGenUiTweakRuntime(callTool) {
       return callTool != null && !stopped;
     }
 
-    addSlider(object, property, { min, max, step = 1, unit, label, reference } = {}) {
+    addSlider(
+      object,
+      property,
+      { min, max, step = 1, unit, label, reference } = {},
+    ) {
       return this.#bind(object, property, {
         type: "range",
         label: unit ? `${label ?? property} (${unit})` : (label ?? property),
@@ -331,7 +346,10 @@ export function installGenUiTweakRuntime(callTool) {
       if (!isValue(definition, definition.currentValue)) {
         throw new TypeError("Tweak bindings require a valid current value");
       }
-      if (panel.controls.length >= 12 || (!panels.has(panel.id) && panels.size >= 64)) {
+      if (
+        panel.controls.length >= 12 ||
+        (!panels.has(panel.id) && panels.size >= 64)
+      ) {
         throw new RangeError("Too many Tweak controls");
       }
       const callback = `${panel.id}-${++panel.nextControlId}`;
@@ -418,7 +436,12 @@ export function installGenUiTweakRuntime(callTool) {
   }
 
   function onKeyDown(event) {
-    if (!command?.active || event.key !== "Escape" || event.defaultPrevented || event.isComposing) {
+    if (
+      !command?.active ||
+      event.key !== "Escape" ||
+      event.defaultPrevented ||
+      event.isComposing
+    ) {
       return;
     }
     event.preventDefault();

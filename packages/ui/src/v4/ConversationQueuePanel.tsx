@@ -1,3 +1,7 @@
+import { BotChannelMessageContent } from "@/v4/ChannelMentionContent.js";
+import { parsePromptConversationSelections } from "@/lib/conversationSelectionReference.js";
+import { ConversationSelectionReferenceChip } from "@/v4/composer/ConversationSelectionReferenceChip.js";
+import { BotGroupSourceLabel } from "@/v4/BotGroupSourceLabel.js";
 import {
   closestCenter,
   DndContext,
@@ -19,7 +23,7 @@ import {
   TID_V4_QUEUE_PAUSED_BANNER,
   TID_V4_QUEUE_RESUME,
   testId,
-} from "@zcode/shared";
+} from "@zcode/shared/test-ids";
 import type { QueueState } from "@zcode/shared/zcode-protocol-v4";
 import { ArrowUpFromLine, GripVertical, PencilIcon, Trash2Icon } from "lucide-react";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
@@ -29,7 +33,7 @@ import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { BotGroupSourceLabel } from "@/v4/BotGroupSourceLabel.js";
 import { runUserAction, runUserActionAsync } from "@/lib/userActionTelemetry.js";
 
-interface ConversationQueuePanelProps {
+export interface ConversationQueuePanelProps {
   queue: QueueState;
   /** 删除队列项（deleteQueueItem command）。 */
   onDeleteItem?: (queueItemId: string) => void;
@@ -47,12 +51,12 @@ interface ConversationQueuePanelProps {
 
 type QueueItem = QueueState["items"][number];
 
-interface V4QueueReorderAnchor {
+export interface V4QueueReorderAnchor {
   beforeQueueItemId: string | null;
   queueItemId: string;
 }
 
-function resolveV4QueueReorderAnchor(
+export function resolveV4QueueReorderAnchor(
   items: readonly QueueItem[],
   activeQueueItemId: string,
   overQueueItemId: string,
@@ -134,6 +138,18 @@ const QueueRow = memo(function QueueRow({
   const dispatchLocked = item.dispatch.state !== "queued";
   const rowLocked = dispatchLocked || editPending;
   const isCompact = item.kind === "compact";
+  const parsedInput = {
+    ...parsePromptConversationSelections(item.text),
+    ...(item.conversationQuotes ? { references: item.conversationQuotes } : {}),
+  };
+  const attachmentNames = item.attachments.map((attachment) =>
+    attachment.sourceKind === "topic-history"
+      ? intl.formatMessage(
+          { id: "chat.attachments.topicHistory" },
+          { count: attachment.messageCount ?? 0 },
+        )
+      : attachment.fileName,
+  );
   const {
     attributes,
     isDragging,
@@ -203,7 +219,7 @@ const QueueRow = memo(function QueueRow({
           "flex min-w-0 flex-1 flex-col gap-1 text-ui-base text-foreground",
           isCompact ? "font-mono" : null,
         )}
-        title={item.text}
+        title={parsedInput.visibleContent}
       >
         {/* 群来源是「谁在哪个群发的」，属于这一条输入本身的属性，排在正文上方。 */}
         {item.botGroupSource ? <BotGroupSourceLabel source={item.botGroupSource} /> : null}

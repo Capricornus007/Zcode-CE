@@ -4,6 +4,7 @@ import type { CollaborationMode } from "../interfaces/session.port.js";
 import type { McpServerConfig } from "../interfaces/mcp.port.js";
 import type { HooksRuntimeConfig, HooksRuntimeConfigPatch } from "../hooks/index.js";
 import type { PluginConfig, PluginOptionValues } from "../plugins/index.js";
+import type { DangerousCommandPolicy } from "@zcode/shared";
 
 // ============================================================
 // Config Key Types
@@ -50,6 +51,9 @@ export const ConfigKey = {
   PluginsExtraKnownMarketplaces: "plugins.extraKnownMarketplaces",
   PluginsOptions: "plugins.options",
   PluginsSuppressedBuiltins: "plugins.suppressedBuiltins",
+
+  // Compact（压缩摘要域包）
+  CompactDomainInstructions: "compact.domainInstructions",
 
   // Skills
   SkillsEnabled: "skills.enabled",
@@ -114,8 +118,10 @@ export type ConfigValue<K extends ConfigKey> = K extends "modelStream.idleTimeou
               ? boolean
               : K extends "memory.use"
                 ? boolean
-                : K extends "skills.metadataBudget"
-                  ? number
+                : K extends "compact.domainInstructions"
+                  ? string
+                  : K extends "skills.metadataBudget"
+                    ? number
                   : K extends "skills.roots"
                     ? string[]
                     : K extends "skill" | "command"
@@ -226,6 +232,9 @@ export interface RuntimeConfig {
     skill: boolean;
     mcp: boolean;
   };
+  compact: {
+    domainInstructions: string;
+  };
   memory: {
     use: boolean;
   };
@@ -250,6 +259,8 @@ export interface RuntimeConfig {
   };
   toolConcurrency: ToolConcurrencyConfig;
   modelAnomalyGuard: ModelAnomalyGuardConfig;
+  /** 工具策略：危险命令清单的禁用/自定义条目；缺省=严格默认。 */
+  dangerousCommandPolicy?: DangerousCommandPolicy;
   hooks: HooksRuntimeConfig;
   ui: {
     locale: UiLocale;
@@ -263,6 +274,7 @@ export interface RuntimeConfigPatch {
   storage?: Partial<RuntimeConfig["storage"]>;
   network?: Partial<RuntimeConfig["network"]>;
   features?: Partial<RuntimeConfig["features"]>;
+  compact?: Partial<RuntimeConfig["compact"]>;
   memory?: Partial<RuntimeConfig["memory"]>;
   mcp?: Partial<RuntimeConfig["mcp"]>;
   plugins?: Partial<RuntimeConfig["plugins"]>;
@@ -272,6 +284,7 @@ export interface RuntimeConfigPatch {
   logging?: Partial<RuntimeConfig["logging"]>;
   toolConcurrency?: Partial<RuntimeConfig["toolConcurrency"]>;
   modelAnomalyGuard?: Partial<RuntimeConfig["modelAnomalyGuard"]>;
+  dangerousCommandPolicy?: DangerousCommandPolicy;
   hooks?: HooksRuntimeConfigPatch;
   ui?: Partial<RuntimeConfig["ui"]>;
 }
@@ -312,6 +325,9 @@ export const DefaultRuntimeConfig: RuntimeConfig = {
     memory: true,
     skill: true,
     mcp: true,
+  },
+  compact: {
+    domainInstructions: "",
   },
   memory: {
     use: true,

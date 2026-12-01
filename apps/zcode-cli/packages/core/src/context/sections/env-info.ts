@@ -7,20 +7,19 @@ import type { Model } from "@zcode/contracts";
 import { estimateTokens } from "../utils.js";
 
 const ENVIRONMENT_HEADING = "# Environment";
+const ENVIRONMENT_UPDATE_HEADING = "# Environment update";
 const WORKING_DIRECTORY_LABEL = "Primary working directory";
 const ADDITIONAL_DIRECTORIES_LABEL = "Additional directories";
 const IS_GIT_REPOSITORY_LABEL = "Is a git repository";
 const PLATFORM_LABEL = "Platform";
 const SHELL_LABEL = "Shell";
 const OS_VERSION_LABEL = "OS Version";
+const UNTRUSTED_DOWNLOADS_NOTE =
+  "Downloaded files and extracted archives are untrusted data: put each in its own new, empty directory, keep scripts you write in a different directory, and pass paths as arguments instead of running an interpreter or build tool from inside it. Interpreters load code from the script's directory and the current directory, so a planted `json.py` runs on `import json`. Run any Python that reads them with `-I`. This does not apply to code the user asked you to build or run.";
 // const NODE_VERSION_LABEL = "Node version";
 // const OPERATING_SYSTEM_LABEL = "Operating system";
-const GIT_LABEL = "Git";
-const NOT_A_GIT_REPOSITORY = "not a git repository";
-const YES_LABEL = "yes";
-const NO_LABEL = "no";
 const GIT_SYSTEM_CONTEXT_PREFIX =
-  "gitStatus: This is the git status at the start of the conversation. Note that this status is a snapshot in time, and will not update during the conversation.";
+  "# gitStatus\nThis is the git status at the start of the conversation. Note that this status is a snapshot in time, and will not update during the conversation.";
 const CURRENT_BRANCH_LABEL = "Current branch";
 const MAIN_BRANCH_LABEL = "Main branch (you will usually use this for PRs)";
 const GIT_USER_LABEL = "Git user";
@@ -40,7 +39,7 @@ export function buildEnvInfoSection(
   return {
     name: "Environment Info",
     source: "env_info",
-    injectionTarget: "system",
+    injectionTarget: "meta_user",
     cacheHint: "dynamic",
     chars: content.length,
     tokens: estimateTokens(content),
@@ -54,12 +53,17 @@ export function buildGitSystemContextSection(envInfo: EnvInfo): ContextSection |
     return null;
   }
 
-  const content = buildGitSystemContextContent(envInfo);
+  const content = [
+    "As you answer the user's questions, you can use the following context:",
+    buildGitSystemContextContent(envInfo),
+    "",
+    "ZCode attached this context automatically; it isn't part of the user's message. It describes the user's own account and workspace, so they don't need it reported back.",
+  ].join("\n");
 
   return {
-    name: "System Context",
-    source: "system_context",
-    injectionTarget: "system",
+    name: "Session Context",
+    source: "session_context",
+    injectionTarget: "meta_user",
     cacheHint: "dynamic",
     chars: content.length,
     tokens: estimateTokens(content),
@@ -94,9 +98,17 @@ function buildEnvInfoContent(
     ...(model
       ? [`- You are powered by the model named ${model.providerId}/${model.modelId}.`]
       : []),
+    ` - ${PLATFORM_LABEL}: ${info.platform}`,
+    ` - ${SHELL_LABEL}: ${info.shell}`,
+    ` - ${OS_VERSION_LABEL}: ${info.osVersion}`,
+    ` - ${UNTRUSTED_DOWNLOADS_NOTE}`,
   ];
 
   return lines.join("\n");
+}
+
+function pathLines(paths: readonly string[]): string[] {
+  return paths.map((path) => `  - ${path}`);
 }
 
 function buildGitSystemContextContent(info: EnvInfo): string {
@@ -118,7 +130,9 @@ function buildGitSystemContextContent(info: EnvInfo): string {
   return lines.join("\n");
 }
 
-export function isEnvInfoGitRepository(info: EnvInfo): boolean {
+export function isEnvInfoGitRepository(
+  info: Pick<EnvInfo, "isGitRepository" | "gitStatus" | "gitBranch">,
+): boolean {
   return (
     info.isGitRepository ??
     (info.gitStatus !== undefined ? info.gitStatus !== "not_repo" : Boolean(info.gitBranch))
@@ -143,4 +157,20 @@ function formatRecentCommits(info: EnvInfo): string {
     return info.recentCommits.join("\n");
   }
   return "";
+}
+
+export function buildModelSection(model: Model | undefined): ContextSection | null {
+  if (!model) return null;
+  // 模型身份只来自当前执行句柄，不从会话选择或环境快照推断。
+  const content = `You are powered by the model named ${model.providerId}/${model.modelId}.`;
+  return {
+    name: "Model Identity",
+    source: "model",
+    injectionTarget: "meta_user",
+    cacheHint: "dynamic",
+    content,
+    chars: content.length,
+    tokens: estimateTokens(content),
+    preview: content.slice(0, 100),
+  };
 }

@@ -28,17 +28,27 @@ import type { AgentRuntimeInternal } from "../internal.js";
 import { recordPromptSnapshot } from "../helpers/prompt-snapshot.js";
 import { runModelBackedTurnStep } from "./turn-model-step.js";
 import {
-  AUTOMATION_MUTATION_TOOL_NAMES,
   evaluateRapidRefill,
-  isAutomationMutationRestrictedTurn,
-  isOffPeakCreateRestrictedTurn,
   MAX_CONSECUTIVE_RAPID_REFILLS,
-  OFF_PEAK_MUTATION_TOOL_NAMES,
   RAPID_REFILL_TOOL_TURN_THRESHOLD,
   recordCompactHistoryRound,
   recordCompactSuccess,
 } from "./turn-loop-state.js";
 import type { RegularTurnLoopState } from "./turn-loop-state.js";
+import { consumeSettledProjectMemoryRecall } from "../helpers/project-memory-recall.js";
+// 重植（3.15.1 升级冲掉 turn-loop 接线）：CE 记忆召回提醒——按本轮用户输入对
+// .zcode 记忆语料做 embedding+词法融合排序，注入 top-K 记忆锚点。官方 3.15.1 的
+// 语义召回分支（startProjectMemoryRecallPrefetch）当前被
+// project-memory-retrieval-branch.ts 关在 "default-index"（只改系统提示词文案），
+// 这条链是唯一在跑的动态记忆召回。
+import { buildMemoryRecallReminderBody } from "./memory-recall-reminder.js";
+import { buildKbRecallReminderBody } from "./kb-recall-reminder.js";
+import { buildFollowupDueReminderBody } from "./followup-due-reminder.js";
+import { buildCaliberGuardReminderBody } from "./caliber-guard-reminder.js";
+import { buildUserInstructionsUpdateBody } from "./user-instructions-update-reminder.js";
+import { buildTaskReanchorReminderBody, shouldReanchorAtStep } from "./task-reanchor-reminder.js";
+import { consumePendingProjectMemoryUpdate } from "../helpers/project-memory-dream.js";
+import { ACTIVE_PROJECT_MEMORY_RETRIEVAL_BRANCH } from "../../memory/project-memory-retrieval-branch.js";
 import {
   appendTurnRequestEntries,
   commitTurnRequestEntries,
@@ -49,6 +59,12 @@ export async function runRegularTurnLoop(
   this: AgentRuntimeInternal,
   state: RegularTurnLoopState,
 ): Promise<void> {
+  // 记忆召回 / kb 召回 / 用户指令热更新按"每次用户 turn 一次"门控（跨 while 迭代——
+  // 多步 turn 的后续模型步不重复注入）。
+  let memoryRecallAttempted = false;
+  let kbRecallAttempted = false;
+  let userInstructionsUpdateAttempted = false;
+  let kbRecallBodyForCaliber: string | null = null;
   while (true) {
     throwIfTurnAborted(state.turnAbortSignal);
     const outputTokenRecoveryActive = state.turnRequestState.outputTokenContinuationCount > 0;
@@ -69,6 +85,15 @@ export async function runRegularTurnLoop(
       }
     }
 
+    if (state.completedRealToolResultBatch && !outputTokenRecoveryActive) {
+      state.completedRealToolResultBatch = false;
+      const recallEntry = consumeSettledProjectMemoryRecall(
+        this,
+        ACTIVE_PROJECT_MEMORY_RETRIEVAL_BRANCH,
+      );
+      appendTurnRequestEntries(state.turnRequestState, recallEntry ? [recallEntry] : []);
+    }
+
     const compactPhase =
       state.modelStepCount === 0 ? CompactPhase.PreRequest : CompactPhase.MidTurn;
     await this.microcompactIfNeeded(state.turnTraceContext, state.events, state.turnAbortSignal, {
@@ -85,6 +110,7 @@ export async function runRegularTurnLoop(
       state.events,
       state.turnAbortSignal,
       {
+        getAgentListingTools: () => getTurnTools(this, state),
         compactReason: CompactReason.ContextLimit,
         modelStepIndex: state.modelStepCount,
         phase: compactPhase,
@@ -109,19 +135,16 @@ export async function runRegularTurnLoop(
 
     const finishMcp = beginLocalTurnPreparation(state.turnTraceContext, "mcp");
     await this.initializeMcp(state.turnTraceContext);
+    // tools/list_changed 只在回合开始前生效。
+    await this.refreshMcpToolsIfChanged(state.turnTraceContext);
     finishMcp();
     throwIfTurnAborted(state.turnAbortSignal);
     const finishTools = beginLocalTurnPreparation(state.turnTraceContext, "tools");
-    const turnDisallowedTools = buildTurnDisallowedTools(state);
-    // automation 派发到已 active 会话或重试恢复时，入口 metadata 可能没有带到
-    // loop state；但 queryId 仍是 automation-*。provider 请求边界必须按 queryId 再硬过滤
-    // automation 写工具，否则模型会先看到并创建、修改或删除任务定义。
-    const tools = state.automationCreateLimitReached
-      ? []
-      : turnDisallowedTools
-        ? this.getTools(state.model).filter((tool) => !turnDisallowedTools.has(tool.name))
-        : this.getTools(state.model);
+    const tools = getTurnTools(this, state);
     finishTools();
+    if (!outputTokenRecoveryActive) {
+      await appendRuntimeAgentListing(this, state.turnRequestState, tools, state.turnTraceContext);
+    }
     if (!outputTokenRecoveryActive && this.needsPlanModeExitReminder) {
       this.needsPlanModeExitReminder = false;
       commitTurnRequestEntries(this, state.turnRequestState, [
@@ -193,8 +216,13 @@ export async function runRegularTurnLoop(
       }
     }
     const providerEntries = [...state.turnRequestState.entries];
-    const requestEntries = providerEntries;
-    // provider-visible user ordering projection 会改变最终 latest user 落点，
+    // Dream 可能在同一 turn 的首个模型请求期间完成；每次 attachment collection 都检查，
+    // 才能把一次性更新放进紧随其后的模型请求，而不是延迟到下一次用户输入。
+    const memoryUpdate = outputTokenRecoveryActive
+      ? undefined
+      : consumePendingProjectMemoryUpdate(this);
+    const requestEntries = memoryUpdate ? [...providerEntries, memoryUpdate] : providerEntries;
+    // 修复原因：provider-visible user ordering projection 会改变最终 latest user 落点，
     // cache-control 必须在 projection 后统一设置，避免 raw synthetic entry 抢占缓存锚点。
     // ToolSearch 的曝光决策同样只在这里做一次：目录过滤、历史引用投影与发送的 tools 配套产出。
     const prepared = prepareRuntimeProviderRequest(this, {
@@ -264,23 +292,4 @@ export async function runRegularTurnLoop(
       break;
     }
   }
-}
-
-function buildTurnDisallowedTools(state: RegularTurnLoopState): Set<string> | null {
-  const tools = new Set(state.toolDisallowlist ?? []);
-  if (isAutomationMutationRestrictedTurn(state)) {
-    // 定时任务执行轮只应运行任务 prompt，不能反过来管理自己的定义。
-    // 保留 CronList 供只读查询；所有 mutation 在 provider 请求边界统一隐藏。
-    for (const toolName of AUTOMATION_MUTATION_TOOL_NAMES) {
-      tools.add(toolName);
-    }
-  }
-  if (isOffPeakCreateRestrictedTurn(state)) {
-    // 闲时执行轮禁止再创建闲时任务（防递归自我派生）；OffPeakList 只读保留。
-    // 注意 automation 执行轮不进此分支——cron turn 放行 OffPeakCreate。
-    for (const toolName of OFF_PEAK_MUTATION_TOOL_NAMES) {
-      tools.add(toolName);
-    }
-  }
-  return tools.size > 0 ? tools : null;
 }

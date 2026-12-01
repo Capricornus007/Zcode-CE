@@ -55,3 +55,15 @@ export interface SkillSyncImportResultItem {
 export interface SkillSyncImportResult {
   results: SkillSyncImportResultItem[];
 }
+
+/** 通用数据同步使用的技能归档载荷。 */
+export interface SkillDataSyncPayload {
+  archive: Uint8Array;
+  sourceHomeDir: string;
+  items: Array<{
+    key: string;
+    name: string;
+    directoryName: string;
+    enabled: boolean;
+  }>;
+}

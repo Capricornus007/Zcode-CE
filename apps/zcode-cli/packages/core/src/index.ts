@@ -17,15 +17,13 @@ export { resolveProjectMemoryRoot } from "./memory/project-root.js";
 // Tool components
 export { ToolScheduler, defaultToolScheduler, READ_ONLY_TOOLS } from "./tool/scheduler.js";
 export type { ToolSchedule, ToolScheduleItem, ToolDependency } from "./tool/scheduler.js";
-// ToolRegistry / ToolExecutor 是 interface（tool/registry.ts:12、tool/executor/types.ts:145），
-// 只以类型身份对外。写成值子句会让 tsc 在 dist 里删掉它们、而 tsx/esbuild 不会 ——
-// 于是「按源码解析 @zcode/*」的测试进程（scripts/run-tests.mjs 装的 resolver）在 import
-// @zcode/core 时炸在 "does not provide an export named 'ToolExecutor'"，而构建产物与 CI 的
-// tsc 路径都看不出问题。声明成 type 与 dist 的实际形状一致（dist/index.js 里本就没有这两个名字）。
-export { createToolRegistry, ToolRegistryImpl } from "./tool/registry.js";
+export { ToolRegistryImpl, createToolRegistry } from "./tool/registry.js";
 export type { ToolRegistry } from "./tool/registry.js";
-export { createToolExecutor, ToolExecutorImpl } from "./tool/executor.js";
-export type { ToolExecutor } from "./tool/executor.js";
+// ToolExecutor 是纯类型（executor/types.ts）：值导出与类型导出分开写，
+// 源码直跑（run-tests 的 source resolver）与 dist 双轨下都不产生 "does not provide
+// an export named 'ToolExecutor'" 的 ESM 实例化错误。
+export { ToolExecutorImpl, createToolExecutor } from "./tool/executor.js";
+export type { ToolExecutor, ToolExecutorOptions } from "./tool/executor.js";
 export { builtInTools, registerBuiltInTools } from "./tool/handlers/index.js";
 // dwf driver 的 submit profile 运行时守卫要把 typed 声明换回通用声明。
 export {
@@ -51,8 +49,16 @@ export {
   serializeSavedWorkflow,
   validateWorkflowArgs,
 } from "./tool/handlers/saved-workflows/index.js";
-// Modified by ZCode:F5 mcp-ui 消费侧（保存与启动共用同一解析，避免「存得下来跑不起来」）。
+// 同一个类型检查器（docs/dynamic-workflow/launch.md「`SaveWorkflow`」）：GUI 从一次 run 直接
+// 保存时走的也必须是它——「存得下来却跑不起来」是这个特性最难解释的一种坏掉方式，而两个入口
+// 各编译一次就是它的标准产地。
 export { analyzeScript } from "./tool/handlers/workflow-script-analysis.js";
+// 草稿铸名规则只此一份（docs/dynamic-workflow/launch.md「The draft after a fill」）：bootstrap 的 run
+// service 经注入拿它给启动时没写成草稿的 run 在补全时补铸一份，而不是把 slug / `-2` / `wx` 再抄一遍。
+export {
+  writeWorkflowDraft,
+  type WriteWorkflowDraftInput,
+} from "./tool/handlers/workflow-drafts.js";
 export type {
   ResolvedSavedWorkflow,
   SavedWorkflowListResult,
@@ -139,11 +145,6 @@ export type { PermissionConfig } from "./permission/index.js";
 
 // Runtime
 export { AgentRuntime } from "./runtime.js";
-// 「同一模型选型」判等：core 内部 applySubmissionExecutionState（turn-model.ts:60）判定
-// 是否需要发 ModelSelected 用的就是它；bootstrap 的切模型复位队列授权位
-// （zcode-protocol-v4/queue-held-reset.ts）也必须用同一份口径——两处各自演化会让
-// 「算不算切了模型」出现两种答案，症状是复位该触发时不触发（或反之抖动 revision）。
-export { sameModelSelection } from "./runtime/methods/turn-model.js";
 export { createExternalTurnFaultError } from "./runtime/helpers/turn-errors.js";
 export { repairPersistedRemoteSessionPaths } from "./runtime/helpers/persisted-remote-session-path-repair.js";
 // 「按值把一段转录复制进另一个会话」的克隆器。fork 之外的第二个消费者是 dwf 的 amend-resume
@@ -198,3 +199,5 @@ export type {
   SessionEventSink,
 } from "@zcode/contracts";
 export { LogLevel, SessionEventType } from "@zcode/contracts";
+// CE 线增量：队列重置的切模型复位判据（queue-held-reset 消费）。
+export { sameModelSelection } from "./runtime/methods/turn-model.js";

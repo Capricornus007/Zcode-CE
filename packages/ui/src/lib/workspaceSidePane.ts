@@ -47,6 +47,25 @@ export interface GitSidePaneTab {
   openedAt?: number;
 }
 
+export interface FileManagerTarget {
+  workspacePath: string;
+  workspaceName?: string;
+  workspaceIdentity?: string;
+  workspaceRemoteSessionId?: string;
+  revealPath?: string;
+  temporaryExternalDirectory?: boolean;
+}
+
+export interface FileManagerSidePaneTab {
+  id: string;
+  type: "file-manager";
+  ownerTaskId?: string | null;
+  workspaceKey?: string | null;
+  openedAt?: number;
+  target: FileManagerTarget;
+  source: CodeViewerSource | null;
+}
+
 export interface CodeViewerSidePaneTab {
   id: string;
   type: "code-viewer";
@@ -89,6 +108,14 @@ export interface ModelTrajectorySidePaneTab {
   /** 目标 task/session id；model-io 按该 id 匹配。 */
   taskId: string;
   title?: string | null;
+}
+
+export interface PluginMarketSidePaneTab {
+  id: "plugin-market";
+  type: "plugin-market";
+  ownerTaskId?: string | null;
+  workspaceKey?: string | null;
+  openedAt?: number;
 }
 
 export interface DeveloperToolsSidePaneTab {
@@ -219,21 +246,21 @@ export interface OpenPlanDetailSideTabRequest {
 /**
  * workflow run 的详情页 tab。
  *
- * 身份是 run（`runId`），不是发起它的工具调用：一次 CreateWorkflow 只启一个 run，
+ * 身份是 **run**（`runId`），不是发起它的工具调用：一次 CreateWorkflow 只启一个 run，
  * 但 run 才是引擎、journal 与 `cancelBackgroundWork {workId}` 三处共用的键
  * （`workId ≡ taskId ≡ runId`）。`toolCallId` 仍要带上——静态因果图在那条工具调用行的
  * display 里，详情页按它在父会话投影里找图。
  *
- * ## 这个 tab 刻意没有 GC，别加
+ * ## 这个 tab 刻意**没有 GC**，别加
  *
  * 看起来很自然的两条回收规则都是错的：
  *
- * - run 被 `WORKFLOW_RUNS_LIMITS.maxRuns`（8 条）淘汰时不要关它。 详情页的事件日志读的是
- *   journal，不是 `workflowRuns` 投影。被淘汰的 run 丢的只有实时叠加状态，它的事件日志
- *   仍然完整——那恰恰是用户会把这个 tab 留着的场景（回看一次已结束的 run 是怎么跑的）。
+ * - **run 被 `WORKFLOW_RUNS_LIMITS.maxRuns`（8 条）淘汰时不要关它。** 详情页的事件日志读的是
+ *   **journal**，不是 `workflowRuns` 投影。被淘汰的 run 丢的只有实时叠加状态，它的事件日志
+ *   仍然**完整**——那恰恰是用户会把这个 tab 留着的场景（回看一次已结束的 run 是怎么跑的）。
  *   自动关掉等于亲手销毁一次已完结 run 的唯一持久视图。淘汰只降级成详情页里那块
  *   「已不在实时跟踪范围内」的空态，措辞也必须诚实：丢的是实时状态，run 本身没有消失。
- * - 父会话 edit / retry 时不要关它。 run 身份不会因为对话被改写而失效，最多是那条工具
+ * - **父会话 edit / retry 时不要关它。** run 身份不会因为对话被改写而失效，最多是那条工具
  *   调用行不在窗口里了——那同样只降级成"没有图可画"，不是"这个 tab 该消失"。
  *
  * 可见性已经按 `parentSessionId` 收窄（同 plan-detail），所以 tab 不会泄漏到别的对话里。
@@ -266,7 +293,7 @@ export interface OpenWorkflowRunSideTabRequest {
   phaseId?: string;
   /**
    * 「配置」之后面板跟着工作流走：
-   * 把显示这个 run 的 tab 原地换成新 run 的 tab——同一个位置、沿用它的名字与归属。没有这样的
+   * 把显示这个 run 的 tab **原地**换成新 run 的 tab——同一个位置、沿用它的名字与归属。没有这样的
    * tab（已关掉）就什么都不做：面板不会为此重新打开。
    */
   replaceRunId?: string;
@@ -275,7 +302,7 @@ export interface OpenWorkflowRunSideTabRequest {
 /**
  * 一条对话的 workflow run 目录 tab。
  *
- * 身份是对话（`parentSessionId`）：一条对话只有一份 run 目录，所以页脚行重复点击幂等地
+ * 身份是**对话**（`parentSessionId`）：一条对话只有一份 run 目录，所以页脚行重复点击幂等地
  * 聚焦同一个 tab——与 `subagent-directory` 同构。
  *
  * 这个 tab 不带任何 run 数据：目录页自己按 `parentSessionId` 读一页 journal（run 目录的
@@ -301,14 +328,14 @@ export interface OpenWorkflowRunDirectorySideTabRequest {
 /**
  * 一个 dwf actor 实例的 transcript tab。
  *
- * 身份是 actor 会话：一个实例一条真实持久会话，所以 `actorSessionId` 就是 tab 身份。
+ * 身份是 **actor 会话**：一个实例一条真实持久会话，所以 `actorSessionId` 就是 tab 身份。
  * `runId` / `siteId` / `ordinal` 一起带上是为了标题、搜索与排查——它们是 journal 的键，
  * 而会话 id 是 run service 按 `(runId, actorRef)` 铸造出来的，不该被 renderer 反解。
  *
- * ## 为什么是独立类型，不是给 `subagent-session` 加一个变体标记
+ * ## 为什么是**独立类型**，不是给 `subagent-session` 加一个变体标记
  *
  * `syncSubagentSessionSidePaneTabs` 会删掉 `childSessionId` 不在 `validChildSessionIds`
- * 里的 subagent tab，而 actor 会话永远不在那个集合里（它不是子智能体的子会话）。复用
+ * 里的 subagent tab，而 actor 会话**永远不在**那个集合里（它不是子智能体的子会话）。复用
  * 那个类型等于：父会话的 subagent 投影每更新一次，这个 tab 就被回收一次。修法只能是教那套
  * 回收认识变体标记，也就是同样的工作量，只是把不变式藏进了回收逻辑里。
  *
@@ -316,7 +343,7 @@ export interface OpenWorkflowRunDirectorySideTabRequest {
  * `parentSessionId`，同 workflow-run），而 `lastActiveSubagentTabByRootRef` 按
  * `rootSessionId` 记忆 active tab——actor tab 没有、也不该有一个 root 会话。
  *
- * ## GC：同 `workflow-run`，没有，别加
+ * ## GC：同 `workflow-run`，**没有**，别加
  *
  * actor 会话在 run 结束后继续存在（这正是持久化落库换来的durable-audit）。run 被 8-run
  * 上限淘汰、父会话 edit/retry、run 结算——三者都不该关掉一份仍然可读的 transcript。
@@ -334,7 +361,7 @@ export interface WorkflowActorSessionSidePaneTab {
   parentSessionId: string;
   runId: string;
   /**
-   * actor 会话 id：嵌套只读 SessionPane 读的那条会话。可缺席——从一枚还没启动的药丸开的
+   * actor 会话 id：嵌套只读 SessionPane 读的那条会话。**可缺席**——从一枚还没启动的药丸开的
    * tab 打开时没有会话；面板按
    * 槽位在实时投影里找它，找到即自愈。身份不在这里，在 (runId, siteId, ordinal)。
    */
@@ -363,15 +390,15 @@ export interface OpenScopedWorkflowActorSessionSideTabRequest extends OpenWorkfl
 }
 
 /**
- * 一个 workflow run 的脚本 transcript tab：
+ * 一个 workflow run 的**脚本 transcript** tab：
  * 脚本里 `files.*` / `git.*` / `world.run` 的每一次调用回放成一张工具卡。
  *
  * 与 actor transcript 同一逻辑层级（都是「run 里某个参与者做过什么」），但工作区没有会话，
  * 所以它是自己的类型而不是 actor tab 的变体：面板不嵌 SessionPane，而是拿两条 journal 查询
- * 自己画卡片。身份是 (workspace, 父会话, run)——一个 run 一个 tab，从哪一站点开都是它；
+ * 自己画卡片。身份是 **(workspace, 父会话, run)**——一个 run 一个 tab，从哪一站点开都是它；
  * `focusPhaseId` 只是落点（滚到那一站的第一张卡），每次打开都重新落。
  *
- * GC：同 `workflow-actor-session`，没有——journal 行在 run 结束后继续存在，这份回放正是
+ * GC：同 `workflow-actor-session`，**没有**——journal 行在 run 结束后继续存在，这份回放正是
  * 为事后审计而存在的。可见性按 `parentSessionId` 收窄。
  */
 export interface WorkflowWorkspaceSidePaneTab {
@@ -408,21 +435,21 @@ export interface OpenScopedWorkflowWorkspaceSideTabRequest extends OpenWorkflowW
 }
 
 /**
- * 一个 dwf 产物的全尺寸查看 tab。
+ * 一个 dwf **产物**的全尺寸查看 tab。
  *
  * ⚠ 术语：这里的 artifact 是脚本经 `artifact.*` 发布给用户看的产出（一个文件 / 一段 markdown /
- * 一张 journal 投影出来的看板），不是引擎内部 `RunSettlement.artifact` 那个「脚本顶层
+ * 一张 journal 投影出来的看板），**不是**引擎内部 `RunSettlement.artifact` 那个「脚本顶层
  * 返回值」。
  *
- * 身份是 (run, 产物 id)，不含版本：同一个产物反复发布是同一件东西的新版本，再点一次
- * 应当聚焦已开的 tab 并翻到最新版，而不是并排开出 v1 / v2 两个 tab。`version` 因此只是
+ * 身份是 **(run, 产物 id)**，不含版本：同一个产物反复发布是同一件东西的新版本，再点一次
+ * 应当**聚焦已开的 tab 并翻到最新版**，而不是并排开出 v1 / v2 两个 tab。`version` 因此只是
  * 打开时的初始落点（通知 chip / 中枢 chip 都不带版本号，缺席即最新版），头部的版本步进器
  * 才是真正的版本导航。
  *
- * ## GC：同 `workflow-run`，没有，别加
+ * ## GC：同 `workflow-run`，**没有**，别加
  *
  * 产物的字节在发布时刻就拷进了 store（发布即钉住的约定），所以一个被 8-run 上限
- * 淘汰、甚至整条对话被 edit 重写的 run，它的产物仍然完整可读——那正是用户会把这个 tab
+ * 淘汰、甚至整条对话被 edit 重写的 run，它的产物仍然**完整可读**——那正是用户会把这个 tab
  * 留着的场景。可见性已按 `parentSessionId` 收窄，tab 不会泄漏到别的对话里。
  */
 export interface WorkflowArtifactSidePaneTab {
@@ -527,7 +554,17 @@ export interface OpenScopedSubagentSideTabRequest extends OpenSubagentSideTabReq
   remoteSessionId?: string;
 }
 
+export interface NewTabSidePaneTab {
+  id: string;
+  type: "new-tab";
+  ownerTaskId?: string | null;
+  workspaceKey?: string | null;
+  openedAt?: number;
+}
+
 export type WorkspaceSidePaneTab =
+  | FileManagerSidePaneTab
+  | NewTabSidePaneTab
   | BackgroundBashSidePaneTab
   | BrowserSidePaneTab
   | BrowserPermissionsSidePaneTab
@@ -536,6 +573,7 @@ export type WorkspaceSidePaneTab =
   | TreemappingSidePaneTab
   | WhiteboardSidePaneTab
   | ModelTrajectorySidePaneTab
+  | PluginMarketSidePaneTab
   | DeveloperToolsSidePaneTab
   | TerminalSidePaneTab
   | BrowserUseSidePaneTab
@@ -905,7 +943,7 @@ function createWorkflowWorkspaceSidePaneTab(
   options: OpenScopedWorkflowWorkspaceSideTabRequest & { workspaceKey: string },
 ): WorkflowWorkspaceSidePaneTab {
   return {
-    // 结构化 id：(workspace, 父会话, run)。阶段不在 id 里——一个 run 一份脚本 transcript，
+    // 结构化 id：(workspace, 父会话, run)。阶段**不在** id 里——一个 run 一份脚本 transcript，
     // 从 plan 站点开还是从 verify 站点开都是同一个 tab，只是落点不同。
     id: [
       "workflow-workspace",
@@ -931,7 +969,7 @@ function createWorkflowArtifactSidePaneTab(
   options: OpenScopedWorkflowArtifactSideTabRequest & { workspaceKey: string },
 ): WorkflowArtifactSidePaneTab {
   return {
-    // 结构化 id：不含版本。同一个产物的 v1 与 v2 是同一件东西的两个时刻，再次点击
+    // 结构化 id：**不含版本**。同一个产物的 v1 与 v2 是同一件东西的两个时刻，再次点击
     // （通知 chip / 中枢 chip / 侧板卡片）只该聚焦同一个 tab 并翻到新版，不该并排开两个。
     id: [
       "workflow-artifact",
@@ -1078,16 +1116,6 @@ export function sidePaneOwnerKey(taskId: string | null | undefined): string {
   return taskId ?? "__draft__";
 }
 
-const WORKSPACE_GLOBAL_SIDE_PANE_TAB_TYPES = new Set<WorkspaceSidePaneTab["type"]>([
-  "git",
-  "developer-tools",
-  "treemapping",
-]);
-
-export function isWorkspaceGlobalSidePaneTab(tab: WorkspaceSidePaneTab): boolean {
-  return WORKSPACE_GLOBAL_SIDE_PANE_TAB_TYPES.has(tab.type);
-}
-
 export interface SidePaneVisibilityScope {
   workspaceKey: string | null;
   ownerTaskId: string | null;
@@ -1115,13 +1143,16 @@ export function stampSidePaneTabsOwnership(
   if (!state) return state;
   let changed = false;
   const tabs = state.tabs.map((tab) => {
-    if (tab.ownerTaskId !== undefined) return tab;
+    if (tab.ownerTaskId !== undefined && tab.workspaceKey != null) return tab;
     changed = true;
     return {
       ...tab,
-      ownerTaskId: ownership.ownerTaskId,
+      // 快捷入口可能已写 owner 但未写 workspace；两者独立补齐，否则最近关闭会跨工作区泄漏。
+      ownerTaskId: tab.ownerTaskId === undefined ? ownership.ownerTaskId : tab.ownerTaskId,
       workspaceKey: tab.workspaceKey ?? ownership.workspaceKey,
-      ...((tab.type === "browser" || tab.type === "browser-use") && ownership.remoteSessionId
+      ...(tab.ownerTaskId === undefined &&
+      (tab.type === "browser" || tab.type === "browser-use") &&
+      ownership.remoteSessionId
         ? { remoteSessionId: ownership.remoteSessionId }
         : {}),
     } as WorkspaceSidePaneTab;
@@ -1129,35 +1160,50 @@ export function stampSidePaneTabsOwnership(
   return changed ? { ...state, tabs } : state;
 }
 
-function getVisibleSidePaneTabsByScope(
-  tabs: WorkspaceSidePaneTab[],
+/** 显示与操作必须共用归属判断；旧 parent-only 分支会把新类型误当成公共 tab。 */
+export function isSidePaneTabVisibleInScope(
+  tab: WorkspaceSidePaneTab,
+  scope: SidePaneVisibilityScope,
+): boolean {
+  if (!sidePaneTabMatchesWorkspace(tab, scope.workspaceKey)) return false;
+  switch (tab.type) {
+    case "git":
+    case "developer-tools":
+    case "plugin-market":
+    case "treemapping":
+      return true;
+    case "browser-use":
+      return tab.sessionId === scope.ownerTaskId;
+    case "subagent-session":
+    case "subagent-directory":
+    case "bash-output":
+      return tab.rootSessionId === scope.ownerTaskId;
+    case "selection-side-chat":
+    case "plan-detail":
+    case "plugin-ui":
+    case "workflow-run":
+    case "workflow-directory":
+    case "workflow-actor-session":
+    case "workflow-workspace":
+    case "workflow-artifact":
+      return tab.parentSessionId === scope.ownerTaskId;
+    case "browser":
+    case "browser-permissions":
+    case "file-manager":
+    case "code-viewer":
+    case "whiteboard":
+    case "model-trajectory":
+    case "new-tab":
+    case "terminal":
+      return sidePaneOwnerKey(tab.ownerTaskId) === sidePaneOwnerKey(scope.ownerTaskId);
+  }
+}
+
+export function getVisibleSidePaneTabs(
+  tabs: readonly WorkspaceSidePaneTab[],
   scope: SidePaneVisibilityScope,
 ): WorkspaceSidePaneTab[] {
-  const ownerKey = sidePaneOwnerKey(scope.ownerTaskId);
-  return tabs.filter((tab) => {
-    if (!sidePaneTabMatchesWorkspace(tab, scope.workspaceKey)) return false;
-    if (isWorkspaceGlobalSidePaneTab(tab)) return true;
-    if (tab.type === "browser-use") return tab.sessionId === scope.ownerTaskId;
-    if (
-      tab.type === "subagent-session" ||
-      tab.type === "subagent-directory" ||
-      tab.type === "bash-output"
-    ) {
-      return tab.rootSessionId === scope.ownerTaskId;
-    }
-    if (
-      tab.type === "selection-side-chat" ||
-      tab.type === "plan-detail" ||
-      tab.type === "plugin-ui" ||
-      tab.type === "workflow-run" ||
-      tab.type === "workflow-actor-session" ||
-      tab.type === "workflow-workspace" ||
-      tab.type === "workflow-artifact"
-    ) {
-      return tab.parentSessionId === scope.ownerTaskId;
-    }
-    return sidePaneOwnerKey(tab.ownerTaskId) === ownerKey;
-  });
+  return tabs.filter((tab) => isSidePaneTabVisibleInScope(tab, scope));
 }
 
 export function resolveActiveTabForOwner(
@@ -1166,7 +1212,7 @@ export function resolveActiveTabForOwner(
   preferredTabId?: string | null,
 ): string | null {
   if (!state) return null;
-  const visibleTabs = getVisibleSidePaneTabsByScope(state.tabs, scope);
+  const visibleTabs = getVisibleSidePaneTabs(state.tabs, scope);
   if (visibleTabs.length === 0) return null;
   if (preferredTabId && visibleTabs.some((tab) => tab.id === preferredTabId)) {
     return preferredTabId;
@@ -1199,7 +1245,9 @@ export function resolveSidePaneScopeState(
       state && state.activeTabId !== (activeTabId ?? "")
         ? { ...state, activeTabId: activeTabId ?? "" }
         : state,
-    isSidePaneCollapsed: activeTabId === null ? true : (collapsedPreference ?? false),
+    // 草稿重新进入时默认收起；空 scope 的历史展开偏好不能生成新标签页。
+    isSidePaneCollapsed:
+      scope.ownerTaskId === null || activeTabId === null ? true : (collapsedPreference ?? false),
   };
 }
 
@@ -1285,7 +1333,7 @@ export function openBrowserSidePane(
 /**
  * 同一 workspace/owner 下认领同一个 URL 的 browser tab。
  *
- * 调用方（`useAppPanels`）需要先知道落点 tab 的 id 才能对它发导航请求，所以查找与打开
+ * 调用方（`useAppPanels`）需要**先**知道落点 tab 的 id 才能对它发导航请求，所以查找与打开
  * 拆成两步：这里定位，`openOrActivateBrowserSidePaneByUrl` 用同一个判据落点。两处共用它，
  * 不会出现「查的是 A、开的是 B」。
  */
@@ -1311,7 +1359,7 @@ export function findBrowserSidePaneTabByUrl(
  * URL 键复用：同一 workspace/session 的同一个 URL 只激活已有 tab。
  *
  * 两个用户：share handover 的分享链接，与 html 产物的直开。两者是同一句话——「带我去这个
- * 地址」，而不是「再开一个浏览器」。复用时不改 tab 的任何字段（`initialUrl` 就是键），
+ * 地址」，而不是「再开一个浏览器」。复用时**不**改 tab 的任何字段（`initialUrl` 就是键），
  * 要让 webview 重新取字节由调用方另发一次导航请求。
  */
 export function openOrActivateBrowserSidePaneByUrl(
@@ -1629,6 +1677,44 @@ export function restoreBrowserTabShells(
   return next;
 }
 
+export function openFileManagerSidePane(
+  current: WorkspaceSidePaneState | null,
+  target: FileManagerTarget,
+): WorkspaceSidePaneState {
+  return activateSidePaneTab(current, {
+    id: `file-manager:${createUuid()}`,
+    type: "file-manager",
+    target,
+    source: null,
+    openedAt: Date.now(),
+  });
+}
+
+export function navigateFileManagerSidePane(
+  current: WorkspaceSidePaneState | null,
+  tabId: string,
+  source: CodeViewerSource,
+): WorkspaceSidePaneState | null {
+  if (!current) return current;
+  const normalizedSource = normalizeCodeViewerSource(source);
+  return {
+    ...current,
+    // 导航只更新目标实例，不激活其他 Tab，也不改变实例 id 和任务归属。
+    tabs: current.tabs.map((tab) => {
+      if (tab.id !== tabId) return tab;
+      if (tab.type === "file-manager") return { ...tab, source: normalizedSource };
+      if (tab.type === "code-viewer") {
+        return {
+          ...tab,
+          source: normalizedSource,
+          sourceKey: getCodeViewerTabSourceKey(normalizedSource),
+        };
+      }
+      return tab;
+    }),
+  };
+}
+
 export function openCodeViewerSidePane(
   current: WorkspaceSidePaneState | null,
   source: CodeViewerSource,
@@ -1649,6 +1735,10 @@ export function openCodeViewerSidePane(
       tab.sourceKey === nextTab.sourceKey &&
       sidePaneOwnerKey(tab.ownerTaskId) === ownerKey,
   );
+  // 文件导航后旧实例仍持有原 id；重新打开原路径时必须分配新 id，避免覆盖正在看的文件。
+  if (!matchedTab && current.tabs.some((tab) => tab.id === nextTab.id)) {
+    nextTab.id = `code-viewer:${createUuid()}`;
+  }
   return activateSidePaneTab(
     current,
     matchedTab ? { ...matchedTab, source: nextTab.source } : nextTab,
@@ -1732,6 +1822,12 @@ export function openModelTrajectorySidePane(
   },
 ): WorkspaceSidePaneState {
   return activateSidePaneTab(current, createModelTrajectorySidePaneTab(options));
+}
+
+export function activatePluginMarketSidePane(
+  current: WorkspaceSidePaneState | null,
+): WorkspaceSidePaneState {
+  return activateSidePaneTab(current, { id: "plugin-market", type: "plugin-market" });
 }
 
 export function activateDeveloperToolsSidePane(
@@ -1901,7 +1997,7 @@ export function openPlanDetailSidePane(
 /**
  * 打开或复用一个 workflow run 详情 tab。
  *
- * 复用规则与 plan-detail 同构（结构化 id 幂等），刻意也同样没有 GC：事件日志读的是
+ * 复用规则与 plan-detail 同构（结构化 id 幂等），刻意也**同样没有 GC**：事件日志读的是
  * journal，而 `workflowRuns` 投影只留最近 8 个 run，所以一个被淘汰的 run 仍有完整可读的
  * 事件日志——那正是用户会把这个 tab 留着的场景。投影缺席退化成详情页的空态，不关 tab。
  */
@@ -1968,7 +2064,7 @@ export function replaceWorkflowRunSidePane(
 /**
  * 打开或复用一条对话的 run 目录 tab。身份是对话，所以页脚行重复点击只是聚焦。
  *
- * GC 同样没有（与 workflow-run 同一条理由链）：目录页每次挂载自己重读一页 journal，
+ * GC 同样**没有**（与 workflow-run 同一条理由链）：目录页每次挂载自己重读一页 journal，
  * 所以一个被恢复出来的旧 tab 不会显示过期名单，也就没有该回收的东西。
  */
 export function openWorkflowRunDirectorySidePane(
@@ -1986,7 +2082,7 @@ export function openWorkflowRunDirectorySidePane(
 /**
  * 打开或复用一个 actor transcript tab。
  *
- * 复用规则与 workflow-run 同构（结构化 id 幂等），GC 同样没有：actor 会话在 run 结束
+ * 复用规则与 workflow-run 同构（结构化 id 幂等），GC 同样**没有**：actor 会话在 run 结束
  * 之后继续可读，那正是把它落成真实持久会话换来的东西。见类型上那段注释。
  *
  * 合并时新请求里缺席的键不覆盖旧值：先从未启动的药丸开（无会话 id）、后从已启动的药丸再开
@@ -2007,7 +2103,7 @@ export function openWorkflowActorSessionSidePane(
 /**
  * 打开或复用一个 run 的脚本 transcript tab。
  *
- * 落点每次都重算：再点一枚脚本药丸的意思是「带我去那一站」，所以请求带 phaseId 就落到
+ * 落点**每次都重算**：再点一枚脚本药丸的意思是「带我去那一站」，所以请求带 phaseId 就落到
  * 它，不带就不落（显式删键，同 `openWorkflowArtifactSidePane` 对 version 的处理）。`openedAt`
  * 随每次打开刷新，面板据此在同一站上再点一次也重新滚动。
  */
@@ -2029,7 +2125,7 @@ export function openWorkflowWorkspaceSidePane(
 /**
  * 打开或复用一个产物的全尺寸 tab。
  *
- * 复用时不把旧 tab 的 version 保留下来：再次点击一枚 chip 的意思是「让我看这个产物」，
+ * 复用时**不把旧 tab 的 version 保留下来**：再次点击一枚 chip 的意思是「让我看这个产物」，
  * 而 chip 从不带版本号，所以合并结果里 `version` 缺席即回到最新版。反过来，若请求显式带了
  * 版本（例如将来某处要跳到某一版），那一版才是落点。
  */
@@ -2043,7 +2139,7 @@ export function openWorkflowArtifactSidePane(
       tab.type === "workflow-artifact" && tab.id === nextTab.id,
   );
   if (existing === undefined) return activateSidePaneTab(current, nextTab);
-  // 合并时丢掉旧 tab 上的 version：`...nextTab` 里缺席的键不会覆盖旧值，而那正好是
+  // 合并时**丢掉旧 tab 上的 version**：`...nextTab` 里缺席的键不会覆盖旧值，而那正好是
   // 「chip 不带版本号 ⇒ 回到最新版」这条语义会被悄悄破坏的地方（旧 tab 停在 v1，再点一次
   // 仍然停在 v1）。显式删键，让缺席真的是缺席。
   const merged: WorkflowArtifactSidePaneTab = { ...existing, ...nextTab };
@@ -2051,62 +2147,13 @@ export function openWorkflowArtifactSidePane(
   return activateSidePaneTab(current, merged);
 }
 
-export function isSidePaneTabVisibleForParent(
-  tab: WorkspaceSidePaneTab,
-  parentSessionId: string | null,
-): boolean {
-  if (tab.type === "browser-use") {
-    return tab.sessionId === parentSessionId;
-  }
-  // 归属于某条对话（而非 workspace 全局）的 tab 按 parentSessionId 收窄。
-  if (
-    tab.type === "selection-side-chat" ||
-    tab.type === "plan-detail" ||
-    tab.type === "plugin-ui" ||
-    tab.type === "workflow-run" ||
-    tab.type === "workflow-directory" ||
-    tab.type === "workflow-actor-session" ||
-    tab.type === "workflow-workspace" ||
-    tab.type === "workflow-artifact"
-  ) {
-    return tab.parentSessionId === parentSessionId;
-  }
-  if (
-    tab.type === "subagent-session" ||
-    tab.type === "subagent-directory" ||
-    tab.type === "bash-output"
-  ) {
-    return tab.rootSessionId === parentSessionId;
-  }
-  return true;
-}
-
-export function getVisibleSidePaneTabs(
-  tabs: WorkspaceSidePaneTab[],
+export function selectSidePaneTabsForScope(
+  current: WorkspaceSidePaneState | null,
   scope: SidePaneVisibilityScope,
-): WorkspaceSidePaneTab[];
-export function getVisibleSidePaneTabs(
-  current: WorkspaceSidePaneState | null,
-  parentSessionId: string | null,
-): WorkspaceSidePaneTab[];
-export function getVisibleSidePaneTabs(
-  input: WorkspaceSidePaneTab[] | WorkspaceSidePaneState | null,
-  scopeOrParent: SidePaneVisibilityScope | string | null,
-): WorkspaceSidePaneTab[] {
-  if (Array.isArray(input)) {
-    return getVisibleSidePaneTabsByScope(input, scopeOrParent as SidePaneVisibilityScope);
-  }
-  const parentSessionId = scopeOrParent as string | null;
-  return input?.tabs.filter((tab) => isSidePaneTabVisibleForParent(tab, parentSessionId)) ?? [];
-}
-
-export function selectSidePaneTabsForParent(
-  current: WorkspaceSidePaneState | null,
-  parentSessionId: string | null,
   preferredTabId?: string | null,
 ): WorkspaceSidePaneState | null {
   if (!current) return null;
-  const visibleTabs = getVisibleSidePaneTabs(current, parentSessionId);
+  const visibleTabs = getVisibleSidePaneTabs(current.tabs, scope);
   if (visibleTabs.length === 0) {
     return current.activeTabId === "" ? current : { ...current, activeTabId: "" };
   }
@@ -2134,40 +2181,24 @@ export function selectSidePaneTabsForParent(
     : current;
 }
 
-export function closeVisibleOtherSidePaneTabs(
+/** 关闭时只处理已选中的 id，避免异步 authority 返回后误关新打开的标签。 */
+export function closeSidePaneTabs(
   current: WorkspaceSidePaneState | null,
-  tabId: string,
-  parentSessionId: string | null,
-): WorkspaceSidePaneState | null {
-  if (!current) return null;
-  const visibleTabs = getVisibleSidePaneTabs(current, parentSessionId);
-  const target = visibleTabs.find((tab) => tab.id === tabId);
-  if (!target) return current;
-  const closingIds = new Set(visibleTabs.filter((tab) => tab.id !== tabId).map((tab) => tab.id));
-  return {
-    tabs: current.tabs.filter((tab) => !closingIds.has(tab.id)),
-    activeTabId: target.id,
-  };
-}
-
-export function closeVisibleSidePaneTabs(
-  current: WorkspaceSidePaneState | null,
-  parentSessionId: string | null,
-): WorkspaceSidePaneState | null {
-  if (!current) return null;
-  const closingIds = new Set(getVisibleSidePaneTabs(current, parentSessionId).map((tab) => tab.id));
-  const tabs = current.tabs.filter((tab) => !closingIds.has(tab.id));
-  return tabs.length === 0 ? null : { tabs, activeTabId: "" };
-}
-
-export function closeSidePaneTabForParent(
-  current: WorkspaceSidePaneState | null,
-  tabId: string,
-  parentSessionId: string | null,
+  tabIds: readonly string[],
+  scope: SidePaneVisibilityScope,
   preferredTabId?: string | null,
 ): WorkspaceSidePaneState | null {
-  const next = closeSidePaneTab(current, tabId);
-  return selectSidePaneTabsForParent(next, parentSessionId, preferredTabId);
+  const next = tabIds.reduce(closeSidePaneTab, current);
+  return selectSidePaneTabsForScope(next, scope, preferredTabId);
+}
+
+export function closeSidePaneTabForScope(
+  current: WorkspaceSidePaneState | null,
+  tabId: string,
+  scope: SidePaneVisibilityScope,
+  preferredTabId?: string | null,
+): WorkspaceSidePaneState | null {
+  return closeSidePaneTabs(current, [tabId], scope, preferredTabId);
 }
 
 export function closeSidePaneTab(
@@ -2408,4 +2439,24 @@ export function openBackgroundBashSidePane(
       openedAt: Date.now(),
     },
   );
+}
+
+export function activateNewTabSidePane(
+  current: WorkspaceSidePaneState | null,
+): WorkspaceSidePaneState {
+  return activateSidePaneTab(current, { id: createUuid(), type: "new-tab", openedAt: Date.now() });
+}
+
+/** 展开面板始终有真实标签；只为当前对话补入口，不改变其他对话的标签。 */
+export function ensureSidePaneTab(
+  current: WorkspaceSidePaneState | null,
+  scope: SidePaneVisibilityScope,
+): WorkspaceSidePaneState {
+  if (current && getVisibleSidePaneTabs(current.tabs, scope).length > 0) return current;
+  return activateSidePaneTab(current, {
+    id: createUuid(),
+    type: "new-tab",
+    openedAt: Date.now(),
+    ...scope,
+  });
 }

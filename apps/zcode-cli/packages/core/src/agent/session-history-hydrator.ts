@@ -21,7 +21,6 @@ import type {
   FilePart,
   MessagePart,
   MessageWithParts,
-  ModelMessageContent,
   ModelMessageContentBlock,
   ModelReasoningContentBlock,
   MessageId,
@@ -33,16 +32,14 @@ import {
   wrapSystemReminderForSource,
   type SystemReminderSource,
 } from "../system-reminder/source.js";
-import {
-  buildPromptAttachmentReminderBodies,
-  type PromptAttachmentReminderInput,
-} from "../system-reminder/prompt-attachment.js";
 import { persistedTokenUsageBaseline } from "./message-history-usage.js";
 import {
   buildAssistantEntries,
   isKnownSystemReminderSource,
   legacySyntheticRuntimeMetadata,
   realUserRuntimeMetadata,
+  buildUserMessageEntries,
+  type UserMessageAttachment,
   systemReminderAttachmentEntry,
   systemReminderRuntimeMetadata,
   todoReminderRuntimeMetadata,
@@ -91,7 +88,21 @@ export async function hydrateMessageHistoryFromSession(
     partCount = 0;
 
   for (const message of activeMessages) {
-    const parts = dedupeParts(message.parts);
+    // 旧话题背景已由可查看文本附件替代；保留存储记录，但恢复时不能重新隐藏注入。
+    if (
+      message.info.role === "user" &&
+      message.info.synthetic &&
+      message.info.source === "bot_topic_context"
+    )
+      continue;
+    const parts = dedupeParts(message.parts).filter(
+      (part) =>
+        !(
+          part.type === "text" &&
+          part.synthetic &&
+          metadataFromSyntheticTextPart(part).source === "bot_topic_context"
+        ),
+    );
     partCount += parts.length;
 
     if (message.info.role === "user") {
@@ -114,26 +125,69 @@ export async function hydrateMessageHistoryFromSession(
       // user <system-reminder>，后续 mid-conversation system projection 会失去 attachment source。
       const syntheticAttachment = syntheticSystemReminderAttachmentFromParts(parts);
       if (syntheticAttachment) {
-        input.history.addAttachment(syntheticAttachment.source, syntheticAttachment.content);
+        input.history.addEntries([syntheticAttachment]);
         appliedMessageCount++;
         continue;
       }
 
-      const entries = await userEntriesFromParts(parts, input.artifactStore);
-      if (entries.length === 0) continue;
+      const intent =
+        message.info.metadata?.conversationInputIntent ?? message.info.metadata?.inputIntent;
+      const context = genUiModelContextSchema.safeParse(
+        intent && typeof intent === "object"
+          ? (intent as Record<string, unknown>).genUiContext
+          : undefined,
+      );
       const presentation = runtimeInputMetadata(
         (message.info.metadata as Record<string, unknown> | undefined)?.inputPresentation,
       );
+      const entries = await userEntriesFromParts(
+        parts,
+        input.artifactStore,
+        context.success ? context.data : undefined,
+        // 空闲整批的每条通知是一个文本 part，按块读回，与 live 写入的 content 相同。
+        presentation?.inputPresentation === "task_notification",
+      );
+      if (entries.length === 0) continue;
+      const boundaryPart = parts.find(isActiveCompactionBoundaryPart);
+      const compactBoundary =
+        boundaryPart?.type === "compaction"
+          ? hydrateCompactDiscovery(boundaryPart.compactBoundary)
+          : undefined;
+      if (compactBoundary && entries[0]) {
+        entries[0] = {
+          ...entries[0],
+          metadata: {
+            ...legacySyntheticRuntimeMetadata(),
+            ...entries[0].metadata,
+            compactBoundary,
+          },
+        };
+      }
       input.history.addEntries(
         presentation
           ? entries.map((entry) =>
-              entry.kind === "attachment" ? entry : { ...entry, metadata: presentation },
+              entry.kind === "attachment"
+                ? entry
+                : { ...entry, metadata: { ...entry.metadata, ...presentation } },
             )
           : entries,
       );
       appliedMessageCount++;
       continue;
     }
+
+    // 断流重试 / 执行模型回退作废的 attempt：正文、思考和服务端内置工具轮次从不进入 live history
+    // （服务端轮次在流中提前落盘），冷恢复必须同样剔除；退回前已结算的本地工具调用与结果
+    // 已提交到 live history，继续保留。不能靠「作废消息恰好没有这些 part」的隐式前提。
+    const assistantParts =
+      message.info.error?.name === STREAM_RECOVERY_DISCARDED_ERROR_NAME
+        ? parts.filter(
+            (part) =>
+              part.type !== "text" &&
+              part.type !== "reasoning" &&
+              !(isToolPart(part) && isProviderExecutedToolPartMetadata(part.metadata)),
+          )
+        : parts;
 
     const assistantModel =
       message.info.modelId && message.info.providerId
@@ -174,8 +228,9 @@ export async function hydrateMessageHistoryFromSession(
       text.trim().length === 0 &&
       reasoning.length === 0 &&
       toolParts.length === 0 &&
-      !persistedTokenUsageBaseline(message.info.tokens)
+      !persistedTokenUsageBaseline(contextUsage)
     ) {
+      if (providerRounds.length > 0) appliedMessageCount++;
       continue;
     }
 
@@ -190,11 +245,6 @@ export async function hydrateMessageHistoryFromSession(
           name: historyToolNameFromPart(part),
         }),
       ),
-      reasoning,
-      message.info.modelId && message.info.providerId
-        ? { modelId: message.info.modelId, providerId: message.info.providerId }
-        : undefined,
-      message.info.tokens,
     );
     appliedMessageCount++;
     interruptedToolCount += await addToolResultsFromParts(input, toolParts);
@@ -279,6 +329,7 @@ async function addToolResultsFromParts(
         true,
         modelCallWrapper,
       );
+    }
   }
   return interruptedToolCount;
 }
@@ -351,46 +402,33 @@ function dedupeParts(parts: MessagePart[]): MessagePart[] {
 async function userEntriesFromParts(
   parts: MessagePart[],
   artifactStore: ToolArtifactStorePort | undefined,
+  genUiContext?: GenUiModelContext,
+  keepTextBlocks = false,
 ): Promise<RuntimeMessageEntry[]> {
-  const attachmentBlocks: ModelMessageContentBlock[] = [];
-  // 媒体数据块（image/video）统一后置组，恢复顺序对齐 live 主路径 [text, media]。
-  const inlineMediaBlocks: ModelMessageContentBlock[] = [];
+  const attachments: UserMessageAttachment[] = [];
   const promptBlocks: ModelMessageContentBlock[] = [];
   const syntheticAttachmentEntries: RuntimeMessageEntry[] = [];
-  const promptAttachmentEntries: RuntimeMessageEntry[] = [];
 
   for (const part of parts) {
     if (part.type === "text" && !part.ignored) {
       const syntheticAttachment = syntheticSystemReminderAttachmentFromTextPart(part);
       if (syntheticAttachment) {
-        syntheticAttachmentEntries.push(
-          systemReminderAttachmentEntry(syntheticAttachment.source, syntheticAttachment.content),
-        );
+        syntheticAttachmentEntries.push(syntheticAttachment);
         continue;
       }
-      promptBlocks.push({ type: "text", text: textPartToProviderText(part) });
+      const input = part.synthetic
+        ? { text: textPartToProviderText(part) }
+        : normalizeGenUiInput(part.text, genUiContext);
+      if (input.genUiContext !== undefined) genUiContext = input.genUiContext;
+      promptBlocks.push({ type: "text", text: input.text });
       continue;
     }
 
     if (part.type === "file") {
-      const block = await filePartToContentBlock(part, artifactStore);
-      // local_ref 是附件恢复历史时的唯一路径句柄，不能因为 metadata_only 过滤。
-      if (block.type === "text") {
-        const promptAttachmentInput = promptAttachmentReminderInputForFilePart(part, block);
-        if (promptAttachmentInput) {
-          const reminderBody =
-            buildPromptAttachmentReminderBodies(promptAttachmentInput).join("\n");
-          promptAttachmentEntries.push(
-            systemReminderAttachmentEntry("prompt_attachment", reminderBody),
-          );
-          continue;
-        }
-      }
-      if (block.type === "image" || block.type === "video") {
-        inlineMediaBlocks.push(block);
-      } else {
-        attachmentBlocks.push(block);
-      }
+      attachments.push({
+        ...part,
+        contentBlock: await filePartToContentBlock(part, artifactStore),
+      });
       continue;
     }
 
@@ -399,12 +437,15 @@ async function userEntriesFromParts(
     }
   }
 
-  const content = contentFromUserBlocks(
-    [...attachmentBlocks, ...promptBlocks, ...inlineMediaBlocks],
-    {
-      preserveBlocks: attachmentBlocks.length > 0 || inlineMediaBlocks.length > 0,
-    },
-  );
+  const prompt =
+    attachments.length > 0 || (keepTextBlocks && promptBlocks.length > 1)
+      ? promptBlocks
+      : promptBlocks
+          .map((block) => (block.type === "text" ? block.text : ""))
+          .filter(Boolean)
+          .join("\n\n");
+  const [userEntry, ...promptAttachmentEntries] = buildUserMessageEntries(prompt, attachments);
+  const content = userEntry.message.content;
   const hasUserContent = modelMessageContentToText(content).trim().length > 0;
   const userMetadata = metadataFromUserParts(parts);
   // 文本附件从原始 file part 恢复为 prompt_attachment 后，空正文的
@@ -419,66 +460,19 @@ async function userEntriesFromParts(
   ) {
     return [];
   }
+  // 页面状态挂回所属输入，与热态同形；输入本身没有恢复时，状态也不发出。
   return [
     ...(shouldRestoreRealUserEnvelope
       ? [
-          {
-            message: { role: "user" as const, content },
-            metadata: userMetadata,
-          },
+          attachGenUiContext(
+            { message: { role: "user" as const, content }, metadata: userMetadata },
+            genUiContext,
+          ),
         ]
       : []),
     ...syntheticAttachmentEntries,
     ...promptAttachmentEntries,
   ];
-}
-
-function contentFromUserBlocks(
-  blocks: readonly ModelMessageContentBlock[],
-  options: { preserveBlocks?: boolean } = {},
-): ModelMessageContent {
-  if (options.preserveBlocks) {
-    return blocks.map((block) => ({ ...block })) as ModelMessageContentBlock[];
-  }
-  const textBlocks = blocks.filter(
-    (block): block is Extract<ModelMessageContentBlock, { type: "text" }> => block.type === "text",
-  );
-  if (blocks.length === textBlocks.length) {
-    return textBlocks
-      .map((block) => block.text)
-      .filter(Boolean)
-      .join("\n\n");
-  }
-  return blocks.map((block) => ({ ...block })) as ModelMessageContentBlock[];
-}
-
-function promptAttachmentReminderInputForFilePart(
-  part: FilePart,
-  block: Extract<ModelMessageContentBlock, { type: "text" }>,
-): (PromptAttachmentReminderInput & { content: string; kind: "file" | "inline_text" }) | undefined {
-  if (!part.mime.startsWith("text/")) return undefined;
-  if (!part.source) {
-    return {
-      content: block.text,
-      kind: "inline_text",
-      label: part.filename,
-      preview: part.metadata?.preview,
-    };
-  }
-  if (part.metadata?.storageKind !== "inline") return undefined;
-  if (
-    part.metadata.recoverability !== "provider_ready" &&
-    part.metadata.recoverability !== "preview_only"
-  ) {
-    return undefined;
-  }
-  if (part.metadata.preview?.text !== block.text) return undefined;
-  return {
-    content: block.text,
-    kind: "file",
-    label: part.source.text.value ?? part.filename,
-    preview: part.metadata.preview,
-  };
 }
 
 function textPartToProviderText(part: Extract<MessagePart, { type: "text" }>): string {
@@ -503,10 +497,7 @@ function textPartToProviderText(part: Extract<MessagePart, { type: "text" }>): s
   return part.text;
 }
 
-interface SyntheticSystemReminderAttachment {
-  source: SystemReminderSource;
-  content: string;
-}
+type SyntheticSystemReminderAttachment = ReturnType<typeof systemReminderAttachmentEntry>;
 
 function syntheticSystemReminderAttachmentFromParts(
   parts: MessagePart[],
@@ -541,6 +532,8 @@ function syntheticSystemReminderAttachmentFromTextPart(
             .replace(/^<system-reminder>\s*/, "")
             .replace(/\s*<\/system-reminder>$/, "")
         : part.text,
+    ),
+    metadata,
   };
 }
 
@@ -622,6 +615,14 @@ function runtimeMessageMetadataFromPartMetadata(
   const presentation = runtimeInputMetadata(runtimeMessage.inputPresentation);
   if (presentation) return presentation;
   const source = runtimeMessage.source;
+  if (source === "environment") {
+    const environment = parseEnvironmentAnnouncement(runtimeMessage.environment);
+    return { source, ...(environment ? { environment } : {}) };
+  }
+  if (source === "agent_listing_delta") {
+    const delta = parseAgentListingDelta(runtimeMessage.agentListingDelta);
+    return { source, ...(delta ? { agentListingDelta: delta } : {}) };
+  }
   if (source === "real_user") {
     return realUserRuntimeMetadata();
   }
@@ -632,6 +633,7 @@ function runtimeMessageMetadataFromPartMetadata(
       ...(announcement
         ? { source: "tool_search_announcement" as const, toolSearchAnnouncement: announcement }
         : {}),
+      ...(hiddenNames ? { toolSearchHiddenNames: hiddenNames } : {}),
     };
   }
   if (source === "todo_reminder") {
@@ -718,6 +720,31 @@ function toolCallInputFromPart(part: ToolPart): ToolCallInput {
 
 function isToolPart(part: MessagePart): part is ToolPart {
   return part.type === "tool";
+}
+
+function splitProviderToolRoundParts(parts: MessagePart[]): {
+  rounds: Array<{ parts: MessagePart[]; toolPart: ToolPart }>;
+  remainingParts: MessagePart[];
+} {
+  if (
+    !parts.some((part) => isToolPart(part) && isProviderExecutedToolPartMetadata(part.metadata))
+  ) {
+    return { rounds: [], remainingParts: parts };
+  }
+  const rounds: Array<{ parts: MessagePart[]; toolPart: ToolPart }> = [];
+  const remainingParts: MessagePart[] = [];
+  let pending: MessagePart[] = [];
+  for (const part of parts) {
+    if (isToolPart(part) && isProviderExecutedToolPartMetadata(part.metadata)) {
+      rounds.push({ parts: pending, toolPart: part });
+      pending = [];
+    } else if (part.type === "text" || part.type === "reasoning") {
+      pending.push(part);
+    } else {
+      remainingParts.push(part);
+    }
+  }
+  return { rounds, remainingParts: [...remainingParts, ...pending] };
 }
 
 function modelCallWrapperFromPart(part: ToolPart) {

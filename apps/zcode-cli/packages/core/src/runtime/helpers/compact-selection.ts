@@ -20,6 +20,9 @@ interface CompactRetryLogger {
   warn(message: string, context?: Record<string, unknown>): void;
 }
 
+/** 近端保留的 token 预算（吸收 pi keepRecentTokens 默认值 20K）。 */
+export const COMPACT_PRESERVE_RECENT_TOKEN_BUDGET = 20_000;
+
 export interface CompactEntrySelection {
   entriesForSummary: RuntimeMessageEntry[];
   groupsPreserved: number;
@@ -31,11 +34,30 @@ export function selectCompactEntries(input: {
   entries: readonly RuntimeMessageEntry[];
   minimumGroupsToPreserve?: number;
   trigger: CompactTrigger;
+  /** 148⑥：覆盖默认 20K 保留预算（pi per-model budget 的全局档）；缺省行为不变。 */
+  preserveRecentTokenBudget?: number;
 }): CompactEntrySelection {
   const split = splitRuntimeEntriesForCompactSelection(input.entries, input.trigger);
   const baseGroupsToPreserve = split.shouldPreserveRecent && split.groups.length > 1 ? 1 : 0;
+  // pi keepRecentTokens 对应物（吸收 compaction.ts:446-501 的"按 token 预算保留近端"）：
+  // 保留预算内的最近完整轮次，而不是固定 1 轮。小轮次对话能多留几轮真实上下文，
+  // 摘要只需覆盖更早的历史，压缩后的连续性显著更好。
+  // 轮次（assistant+其工具结果）是 ZCode 的最小合法切分单位，单轮超预算时仍整轮
+  // 保留——pi 会在用户轮内部切 split-turn，ZCode 的轮结构不允许拆开配对。
+  const budgetGroupsToPreserve = split.shouldPreserveRecent
+    ? Math.min(
+        countRecentGroupsWithinPreserveTokenBudget(
+          split.groups,
+          input.preserveRecentTokenBudget,
+        ),
+        // 总结侧必须保有 ≥2 个轮次（hasEnoughRuntimeEntriesToCompact 的下限），
+        // 否则压缩会永久 skip 导致 overflow 无自动出口。
+        Math.max(baseGroupsToPreserve, split.groups.length - 2),
+      )
+    : 0;
   const requestedGroupsToPreserve = Math.max(
     baseGroupsToPreserve,
+    budgetGroupsToPreserve,
     positiveInt(input.minimumGroupsToPreserve) ?? 0,
   );
   const maxGroupsToPreserve = Math.max(0, split.groups.length - 1);
@@ -62,6 +84,7 @@ export function selectCompactEntriesAfterPromptTooLong(input: {
   trigger: CompactTrigger;
   useMidConversationSystem?: boolean;
   currentGroupsPreserved: number;
+  preserveRecentTokenBudget?: number;
 }): CompactEntrySelection | null {
   const split = splitRuntimeEntriesForCompactSelection(input.entries, input.trigger);
   if (!split.shouldPreserveRecent || split.groups.length < 2) {
@@ -96,6 +119,7 @@ export function selectCompactEntriesAfterPromptTooLong(input: {
     entries: input.entries,
     minimumGroupsToPreserve: nextGroupsPreserved,
     trigger: input.trigger,
+    preserveRecentTokenBudget: input.preserveRecentTokenBudget,
   });
   return hasEnoughRuntimeEntriesToCompact(nextSelection.entriesForSummary) ? nextSelection : null;
 }
@@ -105,6 +129,7 @@ export function selectCompactEntriesForInitialPromptTooLong(input: {
   promptTooLongCause: unknown;
   trigger: CompactTrigger;
   useMidConversationSystem?: boolean;
+  preserveRecentTokenBudget?: number;
 }): CompactEntrySelection | null {
   const split = splitRuntimeEntriesForCompactSelection(input.entries, input.trigger);
   if (!split.shouldPreserveRecent || split.groups.length <= 3) {
@@ -134,6 +159,7 @@ export function selectCompactEntriesForInitialPromptTooLong(input: {
     entries: input.entries,
     minimumGroupsToPreserve: 1 + additionalGroupsToPreserve,
     trigger: input.trigger,
+    preserveRecentTokenBudget: input.preserveRecentTokenBudget,
   });
   return hasEnoughRuntimeEntriesToCompact(nextSelection.entriesForSummary) ? nextSelection : null;
 }
@@ -276,6 +302,47 @@ function estimateCompactGroupTokens(
   );
 }
 
+/**
+ * 保留预算（pi keepRecentTokens=20K 的对应值）：从最新轮次向前累计估算 token，
+ * 超出预算即停。至少保留最新 1 轮（单轮超预算不可拆，见 selectCompactEntries 注释）。
+ */
+function countRecentGroupsWithinPreserveTokenBudget(
+  groups: readonly RuntimeMessageEntry[][],
+  budget: number = COMPACT_PRESERVE_RECENT_TOKEN_BUDGET,
+): number {
+  if (groups.length === 0) return 0;
+  const estimates = estimateCompactGroupTokens(groups);
+  let used = 0;
+  let count = 1;
+  for (let index = groups.length - 1; index >= 1; index -= 1) {
+    used += estimates[index] ?? 0;
+    if (used > budget) break;
+    count += 1;
+  }
+  return count;
+}
+
+/**
+ * 148⑥：解析近端保留预算——byModel[modelId] > 全局覆盖 > 默认 20K。
+ * modelId 取 compact 摘要模型；非法值（非正整数）不静默钳制，直接回落默认。
+ */
+export function resolveCompactPreserveRecentTokenBudget(input: {
+  config?: {
+    preserveRecentTokenBudget?: number;
+    preserveRecentTokenBudgetByModel?: Record<string, number>;
+  };
+  modelId?: string;
+}): number {
+  const byModel =
+    input.modelId === undefined
+      ? undefined
+      : input.config?.preserveRecentTokenBudgetByModel?.[input.modelId];
+  return (
+    positiveInt(byModel ?? input.config?.preserveRecentTokenBudget) ??
+    COMPACT_PRESERVE_RECENT_TOKEN_BUDGET
+  );
+}
+
 function truncateRuntimeEntriesForCompactRetry(
   entries: readonly RuntimeMessageEntry[],
   promptTooLongCause: unknown,
@@ -314,7 +381,9 @@ function truncateRuntimeEntriesForCompactRetry(
   dropCount = Math.min(dropCount, groups.length - 1);
   if (dropCount < 1) return null;
 
-  const sliced = groups.slice(dropCount).flat().map(cloneRuntimeEntry);
+  const sliced = trimLeadingOrphanToolResults(
+    groups.slice(dropCount).flat().map(cloneRuntimeEntry),
+  );
   if (sliced.length === 0) return null;
 
   const needsMarker = sliced[0] && runtimeEntryRole(sliced[0]) === "assistant";
@@ -332,6 +401,22 @@ function truncateRuntimeEntriesForCompactRetry(
       : []),
     ...sliced,
   ];
+}
+
+/**
+ * 切口安全防线（吸收 DSH compaction/src/tool-pairing.ts 的"工具对平衡边界"纪律）：
+ * 保留区域不得以「其 assistant 调用已被丢弃的 tool result」开头——那会在请求里制造
+ * 孤儿结果，严格 provider 直接拒绝整次请求。按整轮丢弃时结构上不会发生（轮以
+ * assistant 开头、工具结果随轮同留同弃）；这道修剪兜底未来切点逻辑的回归。
+ */
+export function trimLeadingOrphanToolResults(
+  entries: readonly RuntimeMessageEntry[],
+): RuntimeMessageEntry[] {
+  let start = 0;
+  while (start < entries.length && runtimeEntryRole(entries[start]!) === "tool") {
+    start += 1;
+  }
+  return start === 0 ? [...entries] : entries.slice(start);
 }
 
 function isRuntimeContextPrefixEntry(entry: RuntimeMessageEntry): boolean {

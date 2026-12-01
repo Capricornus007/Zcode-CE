@@ -14,7 +14,6 @@ import type {
   ModelRequestDependencies,
   ModelSelection,
   PluginReferenceCatalog,
-  ProviderRuntimeHeadersRequestReason,
   ResolvedUserInstructions,
   StableForkGoalBoundaryMetadata,
   StableForkTargetMetadata,
@@ -29,6 +28,7 @@ import type {
 } from "@zcode/shared";
 import type { EffectiveModelSelectionResult } from "@zcode/shared/model-selection";
 import type { RuntimeMessageEntry } from "../agent/message-history.js";
+import type { ProviderToolRound } from "./provider-tool-rounds/contract.js";
 import type {
   CompactPhase,
   CompactReason,
@@ -79,6 +79,7 @@ import type {
   ExecutionShellSelection,
   AutomationPort,
   OffPeakPort,
+  TopicResourcePort,
   FileSystemPort,
   HttpClientPort,
   ImageProcessorPort,
@@ -134,6 +135,8 @@ export interface AgentRuntimeConfig {
   remoteSessionId?: string;
   bashTimeoutPolicy?: BashTimeoutPolicy;
   presentationSurface?: PresentationSurface;
+  /** Execution Host's output root, independent of the working repository. */
+  genUiOutputRoot?: string;
   mode?: CollaborationMode;
   planEnabled?: boolean;
   modelStreaming?: "off" | "on";
@@ -143,6 +146,13 @@ export interface AgentRuntimeConfig {
   maxTurns?: number;
   permissionTimeoutMs?: number;
   compact?: AutoCompactPolicyConfig;
+  /** CE 线增量（experimental）：自适应思考档——工具续跑步自动降一档。缺省=关。 */
+  adaptiveReasoning?: { enabled?: boolean };
+  /** 工具策略：危险命令清单的禁用/自定义条目；缺省=严格默认。 */
+  dangerousCommandPolicy?: DangerousCommandPolicy;
+  /** CE 线增量（experimental）：缓存保活器——会话空闲超阈值时发同前缀迷你请求刷新
+   * provider 侧 prompt cache，消除长空档后下一请求的预填充跳升。默认关。 */
+  cacheKeepAlive?: { enabled?: boolean; idleThresholdMs?: number };
   targetCompletionVerification?: { enabled?: boolean };
   midConversationSystem?: {
     mode?: "auto" | "force";
@@ -180,6 +190,12 @@ export interface AgentRuntimeConfig {
     /** 是否把 CUA broker 凭据注入共享 node_repl；不代表注册独立 CUA MCP。 */
     computerUse?: boolean;
     /**
+     * 工具声明面预算（吸收 pi tool_search 的 exposure 分级）：超过该数量的可见工具
+     * 会被降级为 deferred（不声明给模型），由 ToolSearch 按需发现激活。缺省 48，
+     * 环境变量 ZCODE_TOOL_DECLARATION_BUDGET 可覆盖；<2 视为未配置。
+     */
+    toolDeclarationBudget?: number;
+    /**
      * 官方 browser-use plugin 的 docs 资产目录。由 bootstrap 从 plugin metadata.rootPath 推导，
      * 不属于 plugin manifest schema。
      */
@@ -206,16 +222,6 @@ export interface AgentRuntimeConfig {
   embeddedSearchBackend?: EmbeddedSearchBackend;
   /** 根 Session runtime 创建时固定；false 只关闭 Bash 的 bfs/ugrep prelude。 */
   nativeSearchEnhancementsEnabled?: boolean;
-  /**
-   * 危险命令策略（工具与权限页）。**根 Session runtime 创建时固定**，与
-   * nativeSearchEnhancementsEnabled 同一条链路：Host 在 session create/resume 时下发，
-   * 已运行的会话不重新读取。
-   *
-   * 缺席即严格：core 侧 resolveDangerousCommandPolicy(undefined) 得到
-   * allowPersistentAuthorization=false + 默认清单全开。TUI / headless / workflow_child
-   * 不设置它，因此也落在严格态 —— 这正是产品默认（fail-safe）。
-   */
-  dangerousCommandPolicy?: DangerousCommandPolicy;
   memory?: MemoryRuntimeConfig;
   /** 历史恢复允许未绑定；只有完整选择才能创建本轮执行 Model。 */
   modelSelection?: ModelSelection;
@@ -227,16 +233,20 @@ export interface AgentRuntimeConfig {
   parentSessionId?: SessionId;
   taskType?: SessionTaskType;
   /**
-   * 动态工作流灰度门：Host 判定后经
-   * ZCode Protocol 下发，runtime 只消费。**缺席即开启**——TUI 与 workflow_child 都不写它，
-   * 它们必须保留完整工具面；只有受信 Host 创建的 protocol session 会显式写 false
-   * 把十个工作流工具关掉。
-   *
-   * headless `-p` 也会写它，但只在用户显式传 `--no-enable-workflow` 时写 false：
-   * 本仓库 headless 默认开启（与官方相反，官方 `-p` 默认关闭）。见
-   * apps/zcode-cli/packages/cli/src/workflow-flag.ts。
+   * 动态工作流灰度门（docs/dynamic-workflow/launch.md「Gray release」）：Host 判定后经
+   * ZCode Protocol 下发，runtime 只消费。**缺席即开启**（进程内嵌入方靠这个极性）；
+   * 独立 CLI 的 TUI 与 headless 按 --workflow-mode 显式传 true/false（缺省 disabled，DWG-04），
+   * workflow_child 继承父配置。
+   * false 会关闭十个工作流工具，不改变其他工具的注册策略。
    */
   dynamicWorkflowEnabled?: boolean;
+  /**
+   * 灰度 mode `onDemand`（docs/dynamic-workflow/launch.md「On demand: activation」）：十个工作流
+   * 工具推迟到会话首次 `/workflow`（或 GUI 对本会话 run 的 Resume / 配置 / 直接启动、冷恢复时记录里
+   * 已有工作流）才注册。**缺席即立刻注册**，与 dynamicWorkflowEnabled 同极性；只有协议服务端在
+   * Host 下发的 mode 为 onDemand 时写 true。激活状态归 runtime（dynamicWorkflowToolsActivated）。
+   */
+  dynamicWorkflowToolsOnDemand?: boolean;
 
   // Context Builder config
   systemPrompt?: string;
@@ -260,6 +270,8 @@ export interface AgentRuntimeConfig {
   outputStyle?: OutputStylePromptConfig;
   agentName?: string; // Default: "zcode-agent"
   workingDirectory?: string; // Required for context builder
+  /** 本次运行的附加目录，仅用于环境 prompt 展示，不参与配置发现或持久化。 */
+  additionalDirectories?: readonly string[];
   /**
    * 本次运行的附加目录（X16）：仅投影到环境 prompt，供模型知道本次工作范围。
    * 不参与文件/命令权限边界，也不改写 workingDirectory 与 workspace 身份。
@@ -273,9 +285,13 @@ export interface AgentRuntimeConfig {
   /** 仅用于持久化隔离；文件与命令执行仍使用 workingDirectory。 */
   workspaceIdentity?: WorkspaceId;
   envInfo?: EnvInfo; // Optional, will be auto-detected if not provided
-  currentDate?: string; // YYYY-MM-DD, resolved by adapter when omitted
-  userInstructions?: UserInstructionsOptions; // AGENTS.md
-  projectContext?: ProjectContext; // auto-detected if not provided
+  /**
+   * YYYY-MM-DD，缺省由 adapter 解析。只用于 ContextBuilder 日期段的用量统计；
+   * 模型看到的日期公告一律取运行时时钟（固定日期请注入 `now`）。
+   */
+  currentDate?: string;
+  userInstructions?: UserInstructionsOptions; // P1: AGENTS.md
+  projectContext?: ProjectContext; // P2: auto-detected if not provided
   skillMetadataBudget?: number;
 }
 
@@ -343,6 +359,10 @@ export interface MemoryRuntimeConfig {
 }
 
 export interface AgentRuntimeDeps {
+  /** 只读目录入口；必须同步读取内存，不在请求收集阶段进行 I/O。 */
+  getAgentDefinitions?: GetAgentDefinitions;
+  /** 新父上下文读取一次；子执行不得继承此加载器。 */
+  loadAgentDefinitions?: LoadAgentDefinitions;
   agentTelemetry?: AgentExecutionTelemetryPort;
   agentTelemetryCausation?: AgentTelemetryCausation;
   agentTelemetryCausationMode?: "child" | "linked_root";
@@ -393,6 +413,15 @@ export interface AgentRuntimeDeps {
    * 包装（受闸门约束），主 runtime 拿治理器的 observer（只喂信号）；缺席即不设闸门。
    */
   modelRequestAdmission?: ModelRequestAdmission;
+  /**
+   * 主代理 subagent（`Agent` 工具）的准入端口工厂：派生 subagent 时以**当前**父 sessionId 调用，
+   * 结果作为子 runtime 的 `modelRequestAdmission`（受闸门约束，同一父会话的 subagent 共用一条队列）。
+   * 缺席时子 runtime 沿用父的 `modelRequestAdmission`。
+   */
+  subagentModelRequestAdmission?: (parentSessionId: string) => ModelRequestAdmission;
+  onOffPeakLifecycleEvent?: (
+    event: import("./off-peak/lifecycle.js").OffPeakLifecycleEvent,
+  ) => void;
   workflowPort?: WorkflowPort;
   /** workflow run 的提交/观察/取消端口；存在即 CreateWorkflow 真启动，缺席则回占位诊断。 */
   dynamicWorkflowRunPort?: DynamicWorkflowRunPort;
@@ -403,6 +432,7 @@ export interface AgentRuntimeDeps {
   artifactStore?: ToolArtifactStorePort;
   automationPort?: AutomationPort;
   offPeakPort?: OffPeakPort;
+  topicResourcePort?: TopicResourcePort;
   contextSourcePort?: ContextSourcePort;
   eventSink?: SessionEventSink;
   logger?: Logger;
@@ -432,12 +462,12 @@ export interface ProviderRuntimeHeadersPort {
   shouldRefreshBeforeModelRequest?(input: { providerId: string; modelId: string }): boolean;
   refreshBeforeModelRequest(input: {
     accountAccess?: ZCodeProviderAccountAccess;
+    expectedAccountScope?: string;
+    rejectedProjectTokenFingerprint?: string;
     abortSignal?: AbortSignal;
     modelId: string;
     providerId: string;
-    // 与 contracts 的 ProviderRuntimeHeadersRequestReason 同域：3007 验证码挑战触发的
-    // 单次重试以 "captcha-retry" 走到这里，渲染层据此重新求解验证码（spec §4.5）。
-    reason: ProviderRuntimeHeadersRequestReason;
+    reason: RequestVerificationReason;
     sessionId: SessionId;
     traceContext: TraceContext;
     turnId?: TurnId;
@@ -461,9 +491,12 @@ export interface TurnResult {
  * 也不会成为 Session Selection 的第二份来源。
  */
 export interface ModelExecutionContext {
+  offPeak?: { executionId: string; ticketId: string; providerErrorCode: string };
   /** 仅当前 Turn 跳过自动 Project Memory Extraction；不修改 Session Memory 配置。 */
   memoryExtraction?: "skip";
   selectionScope: "execution";
+  /** 接纳加速输入前固定的 Session 候选；仅在内存中随本条命令传递。 */
+  highspeedFallbackSelection?: ModelSelection;
   requestDependencies?: ModelRequestDependencies;
   subagents?: {
     foregroundModel: "submission";
@@ -473,6 +506,9 @@ export interface ModelExecutionContext {
 }
 
 export interface ExecuteTurnOptionsBase {
+  /** 内存后台命令归属；不进入 canonical intent 或持久化模型默认。 */
+  offPeakExecutionId?: string;
+  executionSelection?: ModelSelection;
   abortSignal?: AbortSignal;
   browserAmbientContext?: {
     tabCount: number;
@@ -523,10 +559,10 @@ export type PromptAdmissionOptions = ExecuteTurnOptions & {
   expectedTurnId?: TurnId;
   /** busy 时的产品队列语义；附件或不可 steer 时由 Core 回退 queue。 */
   queueDelivery?: "guide" | "queue";
+  /** 强制进入 FIFO；用于携带只能在未来独立 turn 安装的临时运行模型。 */
+  requireQueue?: boolean;
   /** queue promotion 等内部调用要求 admission 必须 idle，否则直接拒绝。 */
   requireIdle?: boolean;
-  // Modified by ZCode:X1。编辑重发的排队语义：不参考 busy 快照，无条件入队成未来独立 turn。
-  requireQueue?: boolean;
 };
 
 export type PromptAdmissionReceipt =
@@ -754,7 +790,6 @@ export interface ResumeSessionResult extends SessionHistoryHydrationResult {
   /** resume 是否写回了当前 materialization 无法完整反映的 compact 修补事实。 */
   persistedMessagesReloadRequired: boolean;
   readFileStateRestoredCount: number;
-  readFileStateSkippedRangeReadCount: number;
   readFileStateSkippedUnreadableEditCount: number;
   traceId: TraceId;
 }
@@ -770,6 +805,7 @@ export interface ExecuteToolsOptions {
   /** 本次请求的搜索上下文：executor 用它做 DeferredToolCall 准入，ToolSearch handler 用它读目录。 */
   toolSearch?: ToolSearchExecutionContext;
   automationTurn?: boolean;
+  automationId?: string;
   offPeakTurn?: boolean;
   signal?: AbortSignal;
   traceContext?: TraceContext;
@@ -856,6 +892,7 @@ export interface ProviderContextUsageSnapshot {
 }
 
 export interface RunModelTextRequestOptions {
+  toolSearchEnabled?: boolean;
   abortSignal?: AbortSignal;
   assistantMessageId: MessageId;
   events: SessionEvent[];
@@ -878,6 +915,7 @@ export interface RunModelTextRequestOptions {
 }
 
 export interface RuntimeModelStreamSnapshot {
+  /** 当前轮（最后一个服务端内置工具之后）的内容；之前的轮在 providerToolRounds。 */
   reasoning: ModelReasoningContentBlock[];
   text: string;
   /** 按到达顺序的文字块；`text` 是它们的直接拼接。每块带 blockIndex。 */
@@ -901,6 +939,8 @@ export interface RuntimeModelTextResult {
   /** 按到达顺序的文字块，每块带 blockIndex；`text` 仍是所有文字块直接拼接。缺失时按旧数据写入和回放。 */
   textBlocks?: ModelTextContentBlock[];
   toolCalls?: ModelToolCall[];
+  /** 服务端内置工具切出的前序轮次；text/reasoning 只保留最后一轮。 */
+  providerToolRounds?: ProviderToolRound[];
   usage: ModelUsage;
 }
 

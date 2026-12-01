@@ -1,22 +1,14 @@
+import type { ToolSearchExecutionContext, ModelCallWrapper } from "@zcode/contracts";
+import type { DangerousCommandPolicy } from "@zcode/shared";
+import type { McpToolUiDescriptor } from "@zcode/shared/mcp-apps";
 // ============================================================
 // Tool Types - Core tool types for registry and executor
 // ============================================================
 
 import type {
   CollaborationMode,
-  ExecutionShellSelection,
   AutomationPort,
-  OffPeakPort,
-  EmbeddedSearchBackend,
-  ExecutionPort,
   BrowserControlPort,
-  FileSystemPort,
-  HttpClientPort,
-  ImageProcessorPort,
-  PdfDocumentPort,
-  ModelMessageContent,
-  ModelContentProtection,
-  Model,
   CoordinatorResponsePort,
   DynamicWorkflowRunPort,
   DynamicWorkflowSnippetPort,
@@ -44,29 +36,53 @@ import type {
 import type { McpToolUiDescriptor } from "@zcode/shared/mcp-apps";
 import type {
   JsonSchema,
+  KbSearchInput,
+  KbSearchOutput,
+  Model,
+  ModelCatalogPort,
+  ModelContentProtection,
+  ModelMessageContent,
   ModelToolSideEffectScope,
+  OffPeakPort,
+  TopicResourcePort,
+  PdfDocumentPort,
   PermissionBrokerReasonSource,
   PermissionCapabilityGroup,
-  PermissionOptionsPolicy,
   PermissionRuleBehavior,
   PermissionRuleValue,
   PermissionUpdate,
   ProviderNativeToolSpec,
-  ToolExecutionMode,
+  RiskLevel,
+  SessionEvent,
+  SessionId,
+  SessionModePort,
+  SessionStorePort,
+  SkillPort,
+  SkillTelemetryMetadata,
+  SubagentPort,
+  SubagentRunOptions,
+  ToolArtifactStorePort,
   ToolCancellationPolicy,
   ToolContractDeclaration,
+  ToolExecutionMode,
+  ToolExecutionSpanWriter,
+  ToolExecutionTelemetry,
   ToolResultBudgetStrategy,
   ToolResultDisplayPayload,
   ToolTimeoutPolicy,
-  ToolExecutionSpanWriter,
-  ToolExecutionTelemetry,
+  TraceContext,
+  TraceId,
+  TurnId,
+  WorkflowEscalatePort,
+  WorkflowPort,
+  WorkflowSubmitPort,
 } from "@zcode/contracts";
-import type { DangerousCommandPolicy } from "@zcode/shared";
+import type { RuntimeTaskRegistry } from "../runtime-task/registry.js";
+import type { SystemReminderSource } from "../system-reminder/source.js";
 import type {
   PersistedReadFileStateMetadata,
   PersistedReadFileStateTool,
 } from "./read-file-state-metadata.js";
-import type { RuntimeTaskRegistry } from "../runtime-task/registry.js";
 
 // -----------------------------------------------
 // Tool Metadata
@@ -109,9 +125,9 @@ export interface ToolMetadata {
     description?: string;
     /** 来自声明 zcode_official 鉴权的 MCP server；仅用于信任其结果里的结构化标识。 */
     official?: boolean;
-    /** Modified by ZCode:F5 mcp-ui。该 server 所属插件的稳定 id（`${name}@${marketplace}`）；非插件 MCP 为空。 */
+    /** 该 server 所属插件的稳定 id（`${name}@${marketplace}`）；非插件 MCP 为空。 */
     pluginId?: string;
-    /** Modified by ZCode:F5 mcp-ui。工具 `_meta` 归一化后的 MCP App 描述；存在即投影 display.ui（pluginId 缺省时用 serverName 顶替）。 */
+    /** 工具 `_meta` 归一化后的 MCP App 描述；存在即投影 display.ui（pluginId 缺省时用 serverName 顶替）。 */
     ui?: McpToolUiDescriptor;
   };
 }
@@ -148,6 +164,32 @@ export interface BackgroundTaskControlPort {
   ): Promise<BackgroundTaskControlStopResult>;
 }
 
+export interface ToolSearchMatch {
+  name: string;
+  description: string;
+  score: number;
+}
+
+export interface ToolSearchExecutionResult {
+  /** 匹配的延迟工具，按相关性降序；列出的工具全部已激活。 */
+  results: ToolSearchMatch[];
+  /** 本次新激活（恢复声明）的工具名。 */
+  activated: string[];
+}
+
+/** ToolSearch 工具的执行端口；由 runtime 装配（见 runtime/helpers/tool-deferral.ts）。 */
+export interface ToolSearchControlPort {
+  search(query: string, limit?: number): Promise<ToolSearchExecutionResult>;
+}
+
+/**
+ * KbSearch 工具的执行端口（140 §P1-5）：runtime 持有 kb 语料索引与召回缓存，
+ * handler 只做参数解析与结果格式化，不直接触碰文件系统或 embedding 端点。
+ */
+export interface KbSearchControlPort {
+  search(request: KbSearchInput): Promise<KbSearchOutput>;
+}
+
 export interface ToolExecutionContext {
   /**
    * 本次请求生效的搜索上下文（mode、完整目录、已交付集合）；off 模式缺席。
@@ -159,8 +201,12 @@ export interface ToolExecutionContext {
    * 当前 Tool 的实时观测写入器。Handler 只能通过窄接口写事实，不能接触原始 OTel Span。
    */
   telemetry?: ToolExecutionSpanWriter;
+  /** CE 线增量：最近模型请求的上下文压力（0-1，占窗口比例）；供输出预算收缩。 */
+  contextPressure?: number;
   /** 当前工具调用是否属于 automation 派发轮；写工具 handler 用它做最终权限校验。 */
   automationTurn?: boolean;
+  /** Host 准入注入的本轮 automationId；CronPauseSelf 唯一的暂停目标，不来自模型输入。 */
+  automationId?: string;
   /** 当前工具调用是否属于闲时任务派发轮；OffPeakCreate handler 用它做最终拒绝。 */
   offPeakTurn?: boolean;
   traceContext?: TraceContext;
@@ -169,6 +215,12 @@ export interface ToolExecutionContext {
   parentSpanId?: string;
   abortSignal: AbortSignal;
   backgroundTaskControlPort?: BackgroundTaskControlPort;
+  /** 上游 3.16.1 ToolSearch 执行上下文（native/local 模式与 announcement 持久化用）。 */
+  toolSearch?: ToolSearchExecutionContext;
+  /** 延迟工具发现端口（ToolSearch）；runtime 装配，缺席时 handler 诚实失败。 */
+  toolSearchControlPort?: ToolSearchControlPort;
+  /** 知识卡检索端口（KbSearch）；runtime 装配，缺席时 handler 诚实失败。 */
+  kbSearchControlPort?: KbSearchControlPort;
   emitEvent?: (event: SessionEvent) => Promise<void>;
   executionPort?: ExecutionPort;
   /** browser-use 控制端口；node_repl 的 agent.browsers.* 经此执行。缺省则 browser 不可用。 */
@@ -192,6 +244,7 @@ export interface ToolExecutionContext {
   artifactStore?: ToolArtifactStorePort;
   automationPort?: AutomationPort;
   offPeakPort?: OffPeakPort;
+  topicResourcePort?: TopicResourcePort;
   sessionStore?: SessionStorePort;
   sessionModePort?: SessionModePort;
   workflowPort?: WorkflowPort;
@@ -221,9 +274,8 @@ export interface ToolExecutionContext {
   sessionId: SessionId;
   turnId?: TurnId;
   /**
-   * Modified by ZCode:F6 确认窗调参。用户在确认窗里调整过、且已应用到本次入参的字段
-   * （ToolEntry.applyInputAdjustments 的 `applied`）；handler 据它告诉模型
-   * 「实际跑的不是你传的那个值」，缺席即没有调整。
+   * 用户在确认窗里调整过、且已应用到本次入参的字段（{@link ToolEntry.applyInputAdjustments} 的
+   * `applied`）。handler 据它告诉模型「实际跑的不是你传的那个值」；缺席即没有调整。
    */
   inputAdjustments?: Readonly<Record<string, unknown>>;
 }
@@ -242,11 +294,21 @@ export interface ReadFileStateEntry {
   isPartialView: boolean;
   readAt: Date;
   sourceTool?: PersistedReadFileStateTool;
+  /**
+   * 工具输入里 `file_path` 的原始写法，和 path 不同时才有。读权限规则按原始字符串匹配，
+   * compaction 补回用它和 path 各判定一次 deny（见 rewind-compact.md 的文件恢复）。
+   */
+  requestedPath?: string;
   revisionId?: string;
   mtimeMs?: number;
   sizeBytes?: number;
+  /** 会话开始由 context 写入（MEMORY.md 索引）；只在进程内使用，不进 tool part metadata。 */
+  seededFromContext?: true;
+  /** 冷恢复从 tool part 快照写入；只在进程内使用。compaction 选择补回文件时按读取时间排序。 */
+  restoredFromSession?: true;
 }
 
+/** 键是 `createReadFileStatePathKey(path)`：每个文件一条。 */
 export type ReadFileStateMap = Map<string, ReadFileStateEntry>;
 
 // -----------------------------------------------
@@ -290,7 +352,7 @@ export interface ToolInputResolutionContext {
   /**
    * 「这个会话此刻加载着某个技能吗」的探针（handlers/workflow-skill-gate.ts）。由 runtime 用
    * provider 可见历史回答（agent/loaded-skills.ts），所以 compaction 之后答案随历史一起变回
-   * 否。缺席 = 本会话没有 Skill 工具或调用方不参与，门不生效。
+   * 否。缺席 = 本会话没有 Skill 工具或调用方不参与（单元测试直接造的 context），门不生效。
    */
   hasLoadedSkill?: (skillName: string) => boolean;
 }
@@ -298,8 +360,8 @@ export interface ToolInputResolutionContext {
 export type ToolInputResolutionResult = { result: true; input: unknown } | ToolHandlerFailure;
 
 /**
- * Modified by ZCode:F6。ToolEntry.applyInputAdjustments 的结果：调整后的入参，与
- * 实际生效的那部分调整（键同入参字段名；与入参原值相同的改动不算）。applied 缺席即什么都没变。
+ * {@link ToolEntry.applyInputAdjustments} 的结果：调整后的入参，与**实际生效**的那部分调整
+ * （键同入参字段名；与入参原值相同的改动不算）。`applied` 缺席即什么都没变。
  */
 export type ToolInputAdjustmentResult =
   | { result: true; input: unknown; applied?: Readonly<Record<string, unknown>> }
@@ -315,6 +377,8 @@ export type ToolHandler<TInput = unknown, TOutput = unknown> = (
 // -----------------------------------------------
 
 export interface ToolEntry extends ToolContractDeclaration {
+  /** 宿主资源在审批之前固定归属；所有返回路径均释放，撤销信号进入现有取消链。 */
+  retainExecution?: (callId: string) => { signal: AbortSignal; release(): void };
   aliases?: readonly string[];
   /**
    * Host-issued atomicity policy for model content. Only an authority-verified
@@ -368,10 +432,11 @@ export interface ToolEntry extends ToolContractDeclaration {
     context: ToolInputResolutionContext,
   ) => Promise<ToolInputResolutionResult> | ToolInputResolutionResult;
   /**
-   * Modified by ZCode:F6。应用用户在确认窗里对入参做的调整。executor 在授权之后、handler 之前调用，
-   * adjustments 是 broker 结果的 inputAdjustments。返回的入参必须仍是 resolveInput 产出的
-   * 那种形状——handler 不为调整另开一条路；失败即工具失败，handler 不跑。同步：只读上下文里已有的
-   * 端口，不做 I/O。不声明的工具忽略一切调整。
+   * 应用用户在确认窗里对入参做的调整（docs/dynamic-workflow/launch.md「Adjusting the settings in
+   * the window」）。executor 在授权之后、handler 之前调用，`adjustments` 是 broker 结果的
+   * `inputAdjustments`。返回的入参必须仍是 `resolveInput` 产出的那种形状——handler 不为调整另开
+   * 一条路；失败即工具失败，handler 不跑。同步：只读上下文里已有的端口，不做 I/O。
+   * 不声明的工具忽略一切调整。
    */
   applyInputAdjustments?: (
     input: unknown,
@@ -379,6 +444,13 @@ export interface ToolEntry extends ToolContractDeclaration {
     context: ToolInputResolutionContext,
   ) => ToolInputAdjustmentResult;
   formatModelContent?: (output: unknown) => ModelMessageContent;
+  /**
+   * formatModelContent 已对该输出自行限长时返回 true（例如 Bash 失败结果按字符保留头尾）；
+   * serializer 对这类输出不再按 resultBudget 落盘或截断。
+   */
+  isModelContentBounded?: (output: unknown) => boolean;
+  /** 工具批次结算后紧跟在这批结果之后的提示，不进 tool_result（例如 Read 部分视图的截断说明）。 */
+  formatBatchNotice?: (output: unknown) => ToolBatchNotice | undefined;
   formatPersistedModelContent?: (
     input: ToolPersistedModelContentInput,
   ) => ModelMessageContent | undefined;
@@ -422,18 +494,6 @@ export interface ToolPermissionRulePolicy {
     rules: readonly PermissionRuleValue[],
   ) => boolean;
   suggestedPermissionUpdates: PermissionUpdate[];
-  /**
-   * 工具在**运行时**收窄这次 ask 的选项集，覆盖 entry 上的静态
-   * `permission.askOptions.allowAlways`。
-   *
-   * 只能收窄：`no-always-allow` 会裁掉「始终允许」；`session-always-allow` 只在静态声明
-   * 也是 session 时才生效（见 approval-gate 的 resolveToolApproval）。工具不得用它
-   * **新增**持久授权 —— 那会让权限面随输入内容变宽，是安全审计反复点名的一类缺陷。
-   *
-   * 存在的理由：Bash 的「危险命令不得持久授权」取决于**这次命令的内容**，
-   * 静态声明（entry.permission）表达不了它。
-   */
-  optionsPolicy?: PermissionOptionsPolicy;
 }
 
 export interface ToolPersistedModelContentInput {
@@ -444,8 +504,6 @@ export interface ToolPersistedModelContentInput {
 }
 
 export interface ToolRuntimePermissionCapability {
-  /** Modified by ZCode: guarded 模式下危险工具命中的确认规则（F3）；结构化标记，
-   * 权限服务据此识别「不可被会话 allow 规则抹掉的逐次确认」，不匹配 ruleId 字符串。 */
   userApprovalRule?: string;
   allowedInPlanMode?: boolean;
   destructive?: boolean;
@@ -458,18 +516,12 @@ export interface ToolRuntimePermissionCapability {
 }
 
 export interface ToolRuntimePermissionCapabilityContext {
-  /** Modified by ZCode: guarded 模式 = F3 的逐次确认语义开关（guarded ≈ yolo，危险命令 ask）。 */
   mode?: CollaborationMode;
-  /** Modified by ZCode: guarded 危险匹配按 shell 文法判（posix/cmd/git-bash）；缺失按 POSIX。 */
   bashShellSelection?: ExecutionShellSelection;
   runtimeScope?: ToolRuntimeScope;
   workingDirectory?: string;
   workspaceRoot?: string;
-  /**
-   * 危险命令策略（工具与权限页）。**缺席即严格** —— 消费方必须用
-   * resolveDangerousCommandPolicy(context?.dangerousCommandPolicy) 解释，
-   * 不要用 `?? {}` 之外的自定义默认值，否则会把默认态从严格悄悄改成宽松。
-   */
+  /** CE 线增量：危险命令策略（工具与权限页）。缺席即严格，见 resolveRuntimePermissionContext。 */
   dangerousCommandPolicy?: DangerousCommandPolicy;
 }
 
@@ -481,6 +533,11 @@ export interface ToolExecutionModelContext {
 // Execution Results
 // -----------------------------------------------
 
+export interface ToolBatchNotice {
+  source: SystemReminderSource;
+  content: string;
+}
+
 export interface ToolExecutionResult {
   toolCallId: string;
   toolName: string;
@@ -490,6 +547,11 @@ export interface ToolExecutionResult {
   followUpUserInput?: ToolExecutionFollowUpUserInput;
   display?: ToolResultDisplayPayload;
   modelContent?: ModelMessageContent;
+  /**
+   * 工具 Hook 给模型的附加上下文，每条已写成 `<Event>:<ToolName> hook additional context: …`。
+   * 不进 tool result；结算把每条写成这批 tool result 之后的 `tool_hook_context` 附件。
+   */
+  hookAdditionalContexts?: string[];
   readFileStateMetadata?: PersistedReadFileStateMetadata;
   serialization?: ToolResultSerialization;
   /** Executor 汇总后的内部性能事实；不进入模型可见 Tool Output。 */

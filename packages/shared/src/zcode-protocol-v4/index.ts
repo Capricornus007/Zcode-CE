@@ -1,4 +1,3 @@
-// Modified by ZCode: 搬自上游 zai-org/ZCode aac47556 (Apache-2.0)；按本仓 docs/development/copy-and-format.md §3 去掉注释里的 markdown 强调；并保留 fce07b1 留下的 wire-fault 三行中文注释（上游同一行无注释）。
 // ZCode Protocol v4 —— 数据模型草稿。
 //
 // 本包纪律：只放 schema 类型 + 纯函数
@@ -34,13 +33,12 @@ export * from "./coalesce.js";
 export * from "./profiles.js";
 export * from "./apply.js";
 export * from "./transport.js";
+export * from "./input-prediction/contract.js";
+export * from "./session-data/index.js";
 export * from "./wire.js";
 export * from "./wire-codec.js";
 export * from "./wire-reassembly.js";
 export * from "./wire-assembler.js";
-// 帧组装 fault 的分类（内容确定性失败 vs 瞬态）：常量 + 谓词 + 客户端终态 code。
-// 本地保留（上游同一行无注释）：它解释了为什么「内容拒收」不能走瞬态重订阅阶梯 ——
-// 那是 fce07b1 那次修复留下的可读性资产。
 export * from "./wire-fault.js";
 export * from "./sessions-index.js";
 export * from "./sessions-index-workflow-activity.js";
@@ -65,4 +63,4 @@ export {
 export { bashOutputDisplaySchema } from "../bash-output-display.js";
 export { modelSelectionSchema, type ModelSelection } from "../model-selection.js";
 
-export * from "../localTtft.js";
+export * from "../local-ttft/contract.js";

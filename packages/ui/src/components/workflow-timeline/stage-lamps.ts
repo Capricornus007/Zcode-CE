@@ -41,13 +41,13 @@ export function stationStatus(
 /**
  * 阶段的灯与流的墨（docs/dynamic-workflow/presentation.md「Station status」「Ink」）。
  *
- * 一个 stage = 有 `alongside` 伙伴或有流、且至少有一个成员 step 的站。stage 的 future 一开跑就先
+ * 一个 **stage** = 有 `alongside` 伙伴或有流、且至少有一个成员 step 的站。stage 的 future 一开跑就先
  * 执行自己的 `phase()` 标记，所以「进入过」「是 currentPhase」对它什么都没说：触发它的那次 run 里
  * 五个标记 108ms 内全部跑完，还在等 channel 的站按「进入过、没有节点」画成了 done，最后一站（唯一
  * 的 currentPhase）一个节点没跑就替 run 背了停止的红灯。stage 的灯因此只看自己的节点，和喂它的站：
  *
  * 1. 没有节点：run 还活着就是 pending；结束了，`completed` 且进入过是 done，否则 pending；
- * 2. 否则是折叠值——但 run 还活着、喂它的某一站还开着时，done 仍是 running（还会有活进来）。
+ * 2. 否则是折叠值——但 run 还活着、喂它的某一站还**开着**时，done 仍是 running（还会有活进来）。
  *    一站开着 = run 活着，且它按自己的节点是 running / pending（没有节点也算 pending），或喂它的站开着；
  *    按不动点求，反馈环也会停。
  *

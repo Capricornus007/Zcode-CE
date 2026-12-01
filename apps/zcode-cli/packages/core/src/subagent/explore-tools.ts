@@ -3,6 +3,8 @@
 // 文件写工具（Write/Edit/ApplyPatch），因此 Bash 是唯一的副作用入口。Explore 继承父会话的权限模式与
 // Plan 状态，Bash 是否只读由 shell AST 判定（非只读命令按父会话模式询问或拒绝），prompt 也禁止修改。
 export const EXPLORE_AGENT_ALLOWED_TOOLS = [
+  "ToolSearch",
+  "DeferredToolCall",
   "Bash",
   "Glob",
   "Grep",
@@ -15,6 +17,8 @@ export const EXPLORE_AGENT_ALLOWED_TOOLS = [
 export type ExploreAgentAllowedTool = (typeof EXPLORE_AGENT_ALLOWED_TOOLS)[number];
 
 export const EXPLORE_AGENT_EMBEDDED_SEARCH_ALLOWED_TOOLS = [
+  "ToolSearch",
+  "DeferredToolCall",
   "Bash",
   "Read",
   "WebFetch",
@@ -35,24 +39,31 @@ const EXPLORE_AGENT_DESCRIPTION_TOOL_PRIORITY_SET = new Set<ExploreAgentAllowedT
   EXPLORE_AGENT_DESCRIPTION_TOOL_PRIORITY,
 );
 
-export function buildExploreAllowedTools(options: {
-  embeddedSearchEnabled?: boolean;
-} = {}): readonly ExploreAgentAllowedTool[] {
+export function buildExploreAllowedTools(
+  options: {
+    embeddedSearchEnabled?: boolean;
+  } = {},
+): readonly ExploreAgentAllowedTool[] {
   return options.embeddedSearchEnabled
     ? EXPLORE_AGENT_EMBEDDED_SEARCH_ALLOWED_TOOLS
     : EXPLORE_AGENT_ALLOWED_TOOLS;
 }
 
-export function formatExploreAllowedToolsForAgentDescription(options: {
-  embeddedSearchEnabled?: boolean;
-} = {}): string {
+export function formatExploreAllowedToolsForAgentDescription(
+  options: {
+    embeddedSearchEnabled?: boolean;
+  } = {},
+): string {
   const allowedTools = buildExploreAllowedTools(options);
   const allowedToolSet = new Set(allowedTools);
   const prioritizedTools = EXPLORE_AGENT_DESCRIPTION_TOOL_PRIORITY.filter((tool) =>
     allowedToolSet.has(tool),
   );
   const unprioritizedTools = allowedTools.filter(
-    (tool) => !EXPLORE_AGENT_DESCRIPTION_TOOL_PRIORITY_SET.has(tool),
+    (tool) =>
+      tool !== "ToolSearch" &&
+      tool !== "DeferredToolCall" &&
+      !EXPLORE_AGENT_DESCRIPTION_TOOL_PRIORITY_SET.has(tool),
   );
   return [...prioritizedTools, ...unprioritizedTools].join(", ");
 }

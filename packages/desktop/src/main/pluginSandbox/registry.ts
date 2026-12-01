@@ -1,4 +1,3 @@
-// Modified by ZCode: 搬自上游 zai-org/ZCode aac47556 (Apache-2.0);插件 UI 沙箱(F5),与上游一致,仅随本仓 shared/构建入口路径调整。
 import type { PluginSandboxHandle } from "@zcode/shared/mcp-apps";
 import { randomUUID } from "node:crypto";
 import type {
@@ -102,7 +101,12 @@ export function createPluginSandboxRegistry(
   const resourceMetaOf = (
     input: Pick<
       PluginSandboxRegisterInput,
-      "prefersBorder" | "heightHint" | "minFrameHeight" | "showInline" | "permissions"
+      | "prefersBorder"
+      | "heightHint"
+      | "minFrameHeight"
+      | "showInline"
+      | "permissions"
+      | "backgroundRetention"
     >,
   ): PluginSandboxHandle["resourceMeta"] => {
     const meta = {
@@ -111,6 +115,9 @@ export function createPluginSandboxRegistry(
       ...(input.heightHint !== undefined ? { heightHint: input.heightHint } : {}),
       ...(input.minFrameHeight !== undefined ? { minFrameHeight: input.minFrameHeight } : {}),
       ...(input.showInline !== undefined ? { showInline: input.showInline } : {}),
+      ...(input.backgroundRetention !== undefined
+        ? { backgroundRetention: input.backgroundRetention }
+        : {}),
     };
     return Object.keys(meta).length > 0 ? meta : undefined;
   };

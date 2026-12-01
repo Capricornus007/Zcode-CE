@@ -1,3 +1,7 @@
+import type { ToolSearchExecutionContext } from "@zcode/contracts";
+import { getTurnTools } from "./turn-tool-visibility.js";
+import { isOffPeakUserTakeover, refreshOffPeakTurnAfterTakeover } from "../off-peak/turn.js";
+
 import { beginLocalTurnPreparation } from "@zcode/contracts";
 import type { ToolSearchExecutionContext } from "@zcode/contracts";
 import type { ToolCall } from "../../agent/turn-state.js";
@@ -22,9 +26,15 @@ import {
 } from "../../agent/message-history.js";
 import { orderedAssistantHistoryBlocks } from "../helpers/assistant-history-blocks.js";
 import {
+  createProviderToolRoundEntries,
+  providerToolRoundsCompactGroupKey,
+  withCompactGroupKey,
+} from "../provider-tool-rounds/contract.js";
+import {
   createContentFilteredModelResultError,
   createModelContextExceededFinishError,
   createCompactRapidRefillError,
+  isContentFilteredEmptyModelResult,
   objectKeys,
   projectExecutionErrorPayload,
   finalizeSuspiciousEmptyModelResult,
@@ -76,11 +86,16 @@ import {
   recordMainTurnCacheHitUsage,
   recordMainTurnModelUsage,
 } from "./turn-model-step-usage.js";
+import { firstModelTokenAt } from "./usage-observability.js";
 import { estimateCurrentModelInputTokens } from "./compact.js";
 import {
   resolveModelStepMaxOutputTokens,
   resolveNormalRequestMaxOutputTokens,
 } from "./model-token-limits.js";
+import {
+  applyExecutionSelectionFallback,
+  matchExecutionSelectionFallback,
+} from "./turn-execution-fallback.js";
 import {
   appendOutputTokenContinuation,
   classifyOutputTokenContinuation,
@@ -285,17 +300,73 @@ async function runModelBackedTurnStepImpl(
       status: state.turnAbortSignal.aborted ? "cancelled" : "error",
     });
     const failedRequestId = latestFailedModelRequestId ?? latestModelRequestId;
+    // 执行 Selection 的声明式退回必须先于同模型 stream recovery：明确归因到加速 provider/network
+    // 边界的请求失败都要退回会话模型（spec §2.2）。若 recovery 在前，流中断后会先在加速模型上
+    // 重试到预算耗尽，降级形同虚设。
+    const selectionFallbackMatch = matchExecutionSelectionFallback({
+      error: finalError,
+      executionProviderId: String(executionModelSelection.providerId),
+      selectionFallback: state.selectionFallback,
+      turnAborted: state.turnAbortSignal.aborted,
+    });
+    const toolCallCountBeforeSelectionFallback = state.toolCallCount;
+    const selectionFallbackResult = selectionFallbackMatch
+      ? await applyExecutionSelectionFallback(this, state, {
+          assistantCreatedAt,
+          assistantMessageId,
+          error: finalError,
+          executionModel: model,
+          match: selectionFallbackMatch,
+          modelTraceContext,
+          streamingToolCoordinator,
+        })
+      : undefined;
+    if (selectionFallbackResult?.applied) {
+      // Bug 根因：fallback settlement 已提交工具结果并建立新 anchor，却继承了此前 length 链的计数，
+      // 使退回模型第一次截断就可能提前耗尽。只按工具计数增量重置，纯文本 tail discard 不绕过上限。
+      if (state.toolCallCount > toolCallCountBeforeSelectionFallback) {
+        completeOutputTokenRecovery(state.turnRequestState);
+      }
+      return "continue";
+    }
     const toolCallCountBeforeStreamRecovery = state.toolCallCount;
+    // Bug 根因：退回目标解析失败后若继续进入通用恢复，会重新请求同一个已失败的 execution provider。
+    // 命中声明就已消费本轮恢复决策；无处可退必须保留原错误并直接失败。
     if (
-      await streamingToolCoordinator.recoverFromModelFailure(
+      !selectionFallbackMatch &&
+      (await streamingToolCoordinator.recoverFromModelFailure(
         error,
         assistantCreatedAt,
         failedRequestId ? { failedRequestId } : undefined,
-      )
+      ))
     ) {
       if (state.toolCallCount > toolCallCountBeforeStreamRecovery) {
         completeOutputTokenRecovery(state.turnRequestState);
       }
+      return "continue";
+    }
+    if (
+      !state.turnAbortSignal.aborted &&
+      isOffPeakUserTakeover(error) &&
+      refreshOffPeakTurnAfterTakeover(this, state)
+    ) {
+      await streamingToolCoordinator.abandon("model_failed");
+      await this.persistAssistantMessage(
+        assistantMessageId,
+        state.userMessageId,
+        assistantCreatedAt,
+        {
+          completed: Date.now(),
+          finish: "off_peak_request_replaced",
+        },
+        modelTraceContext,
+        model,
+      );
+      state.modelResponse = "";
+      state.modelStepCount += 1;
+      recordModelHistoryRound(state);
+      state.turnMachine = new TurnMachineImpl(state.turnMachine.receiveModelResponse(""));
+      state.turnMachine = new TurnMachineImpl(state.turnMachine.aggregateResults());
       return "continue";
     }
     const admissionRetryDelayMs = getStartPlanBusyAdmissionRetryDelayMs({
@@ -304,7 +375,11 @@ async function runModelBackedTurnStepImpl(
       state,
       turnNumber: this.turnNumber,
     });
-    if (!state.turnAbortSignal.aborted && admissionRetryDelayMs !== undefined) {
+    if (
+      !selectionFallbackMatch &&
+      !state.turnAbortSignal.aborted &&
+      admissionRetryDelayMs !== undefined
+    ) {
       // 第二轮及以后 Start Plan 可能在首 token 前被 admission 并发限制拒绝；
       // 这时没有文本或 tool anchor，旧 stream recovery 不会启动，必须关闭空 assistant 后短重试。
       const recoveryAttempt = beginStartPlanBusyAdmissionRetryAttempt(state);
@@ -366,6 +441,7 @@ async function runModelBackedTurnStepImpl(
       return "continue";
     }
     if (
+      !selectionFallbackMatch &&
       state.streamRecoveryRetryCount > 0 &&
       !state.turnAbortSignal.aborted &&
       isStartPlanBusyStreamRecoveryFailure(finalError)
@@ -374,9 +450,12 @@ async function runModelBackedTurnStepImpl(
       // 继续抛原 provider 文案会和首轮繁忙失败无法区分，UI 也就不能展示“自动重试达到最大次数”。
       finalError = createStartPlanBusyAutoRetryExhaustedError(finalError);
     }
-    await streamingToolCoordinator.abandon(
-      state.turnAbortSignal.aborted ? "cancelled" : "model_failed",
-    );
+    // 无 fallback target 时工具已在上方 settlement；再次 abandon 会发布与终态矛盾的 ledger 事件。
+    if (!selectionFallbackResult?.settledAcceptedTools) {
+      await streamingToolCoordinator.abandon(
+        state.turnAbortSignal.aborted ? "cancelled" : "model_failed",
+      );
+    }
     if (
       state.turnAbortSignal.aborted &&
       isTurnCancellationError(finalError, state.turnAbortSignal)
@@ -388,7 +467,17 @@ async function runModelBackedTurnStepImpl(
         traceContext: modelTraceContext,
       });
       const reasoning = latestStreamSnapshot.reasoning.filter(hasAssistantReasoningContent);
-      if (latestStreamSnapshot.text.length > 0 || reasoning.length > 0) {
+      const modelRef = state.model
+        ? { providerId: state.model.providerId, modelId: state.model.modelId }
+        : undefined;
+      // 已收起的服务端内置工具轮在流中就已落盘，取消时同样要进入 live history。
+      const providerRoundEntries = createProviderToolRoundEntries(
+        latestStreamSnapshot.providerToolRounds,
+        modelRef,
+        hasAssistantReasoningContent,
+      );
+      const hasCurrentRound = latestStreamSnapshot.text.length > 0 || reasoning.length > 0;
+      if (hasCurrentRound || providerRoundEntries.length > 0) {
         // 取消时 durable snapshot 已经持久化，但成功路径的 live history commit
         // 和 historyRoundCount 不会执行，导致当前进程与 cold resume 的 provider history 不一致。
         // 有序快照与冷恢复共用 buildAssistantEntries；本地工具仍不进入（已知差异）。
@@ -477,7 +566,15 @@ async function runModelBackedTurnStepImpl(
     this.messageHistory.setCacheHit(result.usage.cacheReadTokens);
   }
 
-  let toolCalls = this.extractToolCallsFromResult(result);
+  // 服务端内置工具在流中已切成独立的前序轮次（各自带结果提交），不是本 step 的最终调用：
+  // 续写、超窗、fileChanges 不计它们；空结果判定仍算作有内容（最后一轮正文可以为空）。
+  // web_search 等未切轮的 provider 调用仍按完整 tool call 处理（docs/model-request-output-tokens.md）。
+  const extractedToolCalls = this.extractToolCallsFromResult(result);
+  const providerRoundCallIds = new Set(
+    (result.providerToolRounds ?? []).map((round) => round.toolCall.id),
+  );
+  let toolCalls = extractedToolCalls.filter((toolCall) => !providerRoundCallIds.has(toolCall.id));
+  const providerExecutedToolCallCount = extractedToolCalls.length - toolCalls.length;
   const providerToolCallCount = toolCalls.length;
   const localTerminalResponse = state.automationCreateLimitReached === true;
   if (state.automationCreateLimitReached && toolCalls.length > 0) {
@@ -588,7 +685,12 @@ async function runModelBackedTurnStepImpl(
   if (
     !localTerminalResponse &&
     outputTokenContinuation === "none" &&
-    isSuspiciousEmptyModelResult(result.finishReason, responseLength, toolCalls.length, usage)
+    isSuspiciousEmptyModelResult(
+      result.finishReason,
+      responseLength,
+      toolCalls.length + providerExecutedToolCallCount,
+      usage,
+    )
   ) {
     this.logger?.warn("Model returned an empty non-stop result", {
       ...traceContextToLogContext(modelTraceContext),
@@ -650,6 +752,9 @@ async function runModelBackedTurnStepImpl(
     supportsTurnFileChanges && toolCalls.length === 0
       ? buildTurnFileChangeSummary(this.currentTurnFileChanges)
       : undefined;
+  // DSH sessionStats 口径：解码时长从首个非空 text/reasoning delta 起算。
+  // 用 modelStartedAt 会把 TTFT/prefill 算进去，系统性低估 tok/s。
+  const firstTokenAt = firstModelTokenAt(state.events, networkEventStartIndex);
   const modelCompleteEvent = this.createEvent(
     SessionEventType.ModelComplete,
     {
@@ -669,6 +774,7 @@ async function runModelBackedTurnStepImpl(
         ? { contextUsageBreakdown: result.contextUsageBreakdown }
         : {}),
       toolCallCount: toolCalls.length,
+      ...(firstTokenAt !== undefined ? { firstTokenAt } : {}),
     },
     modelTraceContext,
   );
@@ -709,9 +815,6 @@ async function runModelBackedTurnStepImpl(
     );
   const streamedToolResults = await streamingToolCoordinator.drain(executableToolCalls);
   if (outputTokenContinuation !== "none") {
-    // 首次命中 output-limit 时，当前 request 可能带有一次性的 project-memory attachment；
-    // query-local 状态必须从实际请求数组推进，不能退回请求前的数组。
-    state.turnRequestState.entries = options.requestEntries;
     const assistantCommitted = await persistCompletedAssistantStep(this, state, {
       assistantPersistenceAnchor,
       assistantCreatedAt,
@@ -769,6 +872,34 @@ async function runModelBackedTurnStepImpl(
     throw exhaustedError;
   }
   completeOutputTokenRecovery(state.turnRequestState);
+  // 截断保护（吸收 pi failToolCallsFromTruncatedMessage）：finishReason=length 说明
+  // 输出被 token 上限截断，消息里全部工具调用的参数都可能被流式 JSON 修复成
+  // "能解析但静默不完整"的形状——一个都不执行，回填错误结果让模型用完整参数重新发起。
+  // 注意此分支要求 executableToolCalls 非空：纯文本 length 已由上方
+  // outputTokenContinuation 链处理（continue 续写 / exhausted 报错）。
+  if (result.finishReason === "length" && executableToolCalls.length > 0) {
+    state.toolCallCount += executableToolCalls.length;
+    if (commitAssistantToTurnRequest(this, state, result, executableToolCalls)) {
+      recordModelHistoryRound(state);
+    }
+    this.logger?.warn("Tool calls failed after output token truncation", {
+      ...traceContextToLogContext(modelTraceContext),
+      event: "model.response.length_truncated_tool_calls_rejected",
+      module: "core.runtime",
+      status: "failed",
+      toolCallCount: executableToolCalls.length,
+      toolNames: executableToolCalls.map((toolCall) => toolCall.name),
+    });
+    return await executeToolCallsForModelStep.call(this, state, {
+      assistantCreatedAt,
+      assistantMessageId,
+      modelTraceContext,
+      result,
+      toolCalls: executableToolCalls,
+      streamedToolResults,
+      suppressExecutionReason: "output_token_limit",
+    });
+  }
   if (executableToolCalls.length === 0) {
     return await finishModelStepWithoutToolCalls.call(this, state, {
       assistantPersistenceAnchor,
@@ -853,9 +984,11 @@ async function recoverModelStepAfterContextExceeded(
     {
       activeEntries,
       modelStepIndex,
+      agentListingTools: getTurnTools(this, state),
       rapidRefillCount: rapidRefill.consecutiveRapidRefills,
       model: state.model,
       turnRequestState: state.turnRequestState,
+      getContinuationTools: () => getTurnTools(this, state),
     },
   );
   if (compactOutcome !== "compacted") {

@@ -5,8 +5,8 @@
 //
 // 恢复阶梯默认把 fault 当瞬态处理：先 same-sub resync（服务端可能回 resume），再断档则升级
 // forceSnapshot，仍不成则 fail closed。这套升级对丢片、超时、校验和不符是对的——重投一次很可能
-// 就好了。对 schema 拒收 却是错的：字节已经过了 length/checksum/UTF-8/JSON 四道关，被拒说明
-// 本端读不懂对端发来的内容，而 resume 档只会把同一批 delta 再投一遍，必然同样被拒。
+// 就好了。对 **schema 拒收** 却是错的：字节已经过了 length/checksum/UTF-8/JSON 四道关，被拒说明
+// 本端读不懂对端发来的**内容**，而 resume 档只会把同一批 delta 再投一遍，必然同样被拒。
 //
 // 2026-09-21（sess_4142de31）的事故就是这条：一个工具卡载荷多带两个键，恢复阶梯在同一份内容上
 // 烧掉三帧后 fail closed，用户手动「重新连接」两次、每次再烧三帧，会话再也打不开。
@@ -25,7 +25,7 @@ export const WIRE_FAULT_INVALID_PAYLOAD = "proto.frameAssemblyInvalidPayload";
 /**
  * 这个 fault 是不是「同一份内容再投一次必然再被拒」的确定性失败。
  *
- * 目前只有 schema 拒收一个。刻意不把 `proto.frameAssemblyInvalidJson` 也算进来：JSON 不合法
+ * 目前只有 schema 拒收一个。刻意**不**把 `proto.frameAssemblyInvalidJson` 也算进来：JSON 不合法
  * 也可能来自组装路径本身（分片拼接、编码边界），重投确实可能不同；把瞬态误判成确定性会让本该
  * 自愈的 gap 停在原地，那是比多一次无用重试更坏的失败。按证据逐个加，不按猜测扩大。
  */

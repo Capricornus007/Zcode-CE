@@ -37,6 +37,7 @@ interface TelegramChannelRuntimeDeps {
     provider: "telegram",
     payload: unknown,
   ): Promise<BotProviderCallbackResult>;
+  acquirePollingLock?: typeof acquireTelegramPollingLock;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -52,6 +53,11 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
 
   const runtimes = new Map<string, RuntimeEntry>();
   const refreshQueue = createLatestRuntimeRefreshQueue();
+  // R1（task-95）命令菜单清理的账本：上游对禁用 bot 每次 reconcile 都发 deleteMyCommands。
+  // 契约：从未启用过的 bot 零出网（它从未注册过命令）；启用→禁用只清一次（用户可感知行为保留）；
+  // 重新启用后账目重置，再次禁用仍会清一次。
+  const telegramEverEnabledBotIds = new Set<string>();
+  const telegramClearedCommandBotIds = new Set<string>();
 
   async function getConnectionFingerprint(bot: BotConfig): Promise<string> {
     const credential = bot.credentialRef
@@ -94,7 +100,7 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
     while (!signal.aborted) {
       let lock: Awaited<ReturnType<typeof acquireTelegramPollingLock>>;
       try {
-        lock = await acquireTelegramPollingLock(token, bot.id);
+        lock = await (deps.acquirePollingLock ?? acquireTelegramPollingLock)(token, bot.id);
       } catch (error) {
         if (signal.aborted) {
           return;
@@ -322,9 +328,6 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
         .filter((bot) => bot.provider === "telegram" && bot.enabled && bot.credentialRef)
         .map((bot) => bot.id),
     );
-    // Modified by ZCode: R1 修复 —— 先取「停轮询之前」的活跃快照。下面停轮询会清空 runtimes，
-    // 而禁用分支需要知道该 bot 本次是否真的从启用态转过来（决定要不要清一次命令菜单）。
-    const previouslyActiveTelegramIds = new Set(runtimes.keys());
     for (const botId of runtimes.keys()) {
       if (!activeTelegramIds.has(botId)) {
         await stopPolling(botId);
@@ -335,6 +338,8 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
     }
     for (const bot of currentConfig.bots) {
       if (bot.provider === "telegram" && bot.enabled && bot.credentialRef) {
+        telegramEverEnabledBotIds.add(bot.id);
+        telegramClearedCommandBotIds.delete(bot.id);
         await syncCommands(bot);
         if (!isLatest()) {
           return;
@@ -354,16 +359,9 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
         }
         startPolling(bot, fingerprint);
       } else if (bot.provider === "telegram" && !bot.enabled) {
-        // Modified by ZCode: R1 修复 —— 上游在这里无条件 syncCommands(bot)，而 :76-78 的注释
-        // 写的是「删除或禁用 bot 时也不能为了清命令访问第三方 API」—— 那个 return 只在
-        // runBackgroundTasks === false 时生效，本地 host 上已禁用的 bot 每次 reconcile
-        // 都会向 api.telegram.org 发一次 deleteMyCommands，与注释承诺不符。
-        //
-        // 修复依据：清命令菜单只在「本次运行内由启用变为禁用」这一次有意义。
-        // previouslyActive 是上面停轮询之前取的快照，因此：
-        //   · 启用 → 禁用：命中一次，清一次（用户可感知的正确行为得以保留）；
-        //   · 一直是禁用（含进程重启后）：不命中，完全不出网。
-        if (previouslyActiveTelegramIds.has(bot.id)) {
+        // 只在「曾经启用过且尚未清过」时清一次；一直禁用的 bot 从不出网。
+        if (telegramEverEnabledBotIds.has(bot.id) && !telegramClearedCommandBotIds.has(bot.id)) {
+          telegramClearedCommandBotIds.add(bot.id);
           await syncCommands(bot);
         }
         deps.statusSink.setRuntimeStatus({

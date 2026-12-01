@@ -1,4 +1,4 @@
-// 完成卡上那两个壳级落点（docs/dynamic-workflow/transcript-and-notifications.md
+// 完成卡上那两个**壳级**落点（docs/dynamic-workflow/transcript-and-notifications.md
 // 「Saving the run, and running it again」）：
 //
 //   openWorkflow  ── 「已保存」芯片 → 工作流中枢里那一页；

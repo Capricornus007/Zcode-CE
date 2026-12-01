@@ -1,3 +1,5 @@
+import type { AgentRuntimeInternal } from "../internal.js";
+import { sampleModel } from "./sample-model.js";
 import { grantPermissionFullAccess } from "../permission-full-access.js";
 import {
   getSessionShellSelection,
@@ -24,12 +26,12 @@ import { getPendingPermissionRequests } from "./config.js";
 import { recordUserInputAutoResolutionUpdate } from "./interaction-auto-resolution.js";
 import { recordDynamicWorkflowRunProgress } from "./dynamic-workflow-run-progress.js";
 import { trackResumedDynamicWorkflowRun } from "./dynamic-workflow-run-track.js";
+import { activateDynamicWorkflowTools } from "./dynamic-workflow-activation.js";
+import { recordSessionFeature } from "../session-features/contract.js";
 import { startSavedWorkflowRun } from "./dynamic-workflow-run-start.js";
 import { amendWorkflowRunSettings } from "./dynamic-workflow-run-settings.js";
 import { getProjection } from "./config.js";
 import { getSessionId } from "./config.js";
-// Modified by ZCode:F5 mcp-ui 消费侧：MCP App sampling（独立模型调用，不开 turn）。
-import { sampleModel } from "./sample-model.js";
 import { enqueueDeferredInput } from "./steering.js";
 import { steerTurn } from "./steering.js";
 import { beginActiveTurn } from "./steering.js";
@@ -81,7 +83,7 @@ import { createContextBuilderFromSnapshot } from "./context.js";
 import { loadProjectMemoryRoot } from "./context.js";
 import { logMemorySkipped } from "./context.js";
 import { injectPluginReferenceReminderFromTurn } from "./plugin-reference.js";
-import { initializeMcp } from "./mcp.js";
+import { initializeMcp, refreshMcpToolsIfChanged } from "./mcp.js";
 import { startMcpStartup } from "./mcp.js";
 import { discoverSkillsForContext } from "./context.js";
 import { createConfigOnlyContextSnapshot } from "./context.js";
@@ -89,6 +91,10 @@ import { initializeMessageHistoryFromContext } from "./context.js";
 import { extractToolCallsFromResult } from "./context.js";
 import { shouldStreamModelText } from "./context.js";
 import { runModelTextRequest } from "./model.js";
+// 重植（3.15.1 升级冲掉 proto 绑定）：空闲轮缓存保活请求入口（turn.ts 的
+// scheduleCacheKeepAlive 定时器经 internal 接口调用本实现）。
+import { sendCacheKeepAliveRequestImpl } from "./cache-keep-alive.js";
+import type { AgentRuntimeInternal } from "../internal.js";
 import { emitModelStreamingEvent } from "./model-streaming-event.js";
 import { createModelStatusSink } from "./model-status.js";
 import { logModelNetworkStatus } from "./model-status.js";
@@ -208,8 +214,6 @@ export function installAgentRuntimeMethods(ctor: AgentRuntimeConstructor): void 
   proto.getMode = getMode;
   proto.getPlanEnabled = getPlanEnabled;
   proto.getSessionModelSelection = getSessionModelSelection;
-// Modified by ZCode:F5 mcp-ui 消费侧。
-proto.sampleModel = sampleModel;
   proto.setSessionModelSelection = setSessionModelSelection;
   proto.getProjectId = getProjectId;
   proto.setWorkingDirectory = setWorkingDirectory;
@@ -234,6 +238,8 @@ proto.sampleModel = sampleModel;
   proto.recordUserInputAutoResolutionUpdate = recordUserInputAutoResolutionUpdate;
   proto.recordDynamicWorkflowRunProgress = recordDynamicWorkflowRunProgress;
   proto.trackResumedDynamicWorkflowRun = trackResumedDynamicWorkflowRun;
+  proto.activateDynamicWorkflowTools = activateDynamicWorkflowTools;
+  proto.recordSessionFeature = recordSessionFeature;
   proto.startSavedWorkflowRun = startSavedWorkflowRun;
   proto.amendWorkflowRunSettings = amendWorkflowRunSettings;
   proto.getProjection = getProjection;
@@ -286,12 +292,20 @@ proto.sampleModel = sampleModel;
   proto.logMemorySkipped = logMemorySkipped;
   proto.injectPluginReferenceReminderFromTurn = injectPluginReferenceReminderFromTurn;
   proto.initializeMcp = initializeMcp;
+  proto.refreshMcpToolsIfChanged = refreshMcpToolsIfChanged;
   proto.startMcpStartup = startMcpStartup;
   proto.discoverSkillsForContext = discoverSkillsForContext;
   proto.createConfigOnlyContextSnapshot = createConfigOnlyContextSnapshot;
   proto.initializeMessageHistoryFromContext = initializeMessageHistoryFromContext;
   proto.extractToolCallsFromResult = extractToolCallsFromResult;
   proto.shouldStreamModelText = shouldStreamModelText;
+  // 重植：cache-keep-alive 的接口声明在 internal.ts，但方法体在这里绑定——缺了这行
+  // scheduleCacheKeepAlive 触发时 runtime.sendCacheKeepAliveRequest 是 undefined。
+  // 注意不能照搬 main 的 `= sendCacheKeepAliveRequestImpl` 直赋：impl 首参是 runtime，
+  // 接口按方法调用不传参，直赋会把 undefined 当 runtime（定时器 fire 即 TypeError）。
+  proto.sendCacheKeepAliveRequest = function (this: AgentRuntimeInternal): Promise<void> {
+    return sendCacheKeepAliveRequestImpl(this);
+  };
   proto.runModelTextRequest = runModelTextRequest;
   proto.emitModelStreamingEvent = emitModelStreamingEvent;
   proto.createModelStatusSink = createModelStatusSink;
@@ -332,7 +346,12 @@ proto.sampleModel = sampleModel;
   proto.shouldContinueAfterStopHooks = shouldContinueAfterStopHooks;
   proto.executeTurn = executeTurn;
   proto.admitPrompt = admitPrompt;
-  proto.executeTurnCommand = executeTurnCommand;
+  proto.executeTurnCommand = function (
+    this: AgentRuntimeInternal,
+    ...args: Parameters<typeof executeTurnCommand>
+  ) {
+    return this.trackResidencyBlockingWork(executeTurnCommand.apply(this, args));
+  };
   proto.executeManualCompact = executeManualCompact;
   proto.autoCompactIfNeeded = autoCompactIfNeeded;
   proto.microcompactIfNeeded = microcompactIfNeeded;
@@ -389,6 +408,7 @@ proto.sampleModel = sampleModel;
   proto.persistPart = persistPart;
   proto.rebuildProjection = rebuildProjection;
   proto.generateWorkspaceText = generateWorkspaceText;
+  proto.sampleModel = sampleModel;
   proto.drainMemoryExtractions = drainMemoryExtractions;
   proto.isProjectMemoryEnabled = isProjectMemoryEnabled;
 }

@@ -15,6 +15,7 @@ import type { RuntimeMessageEntry } from "../../agent/message-history.js";
 import type { ReadFileStateMap } from "../../tool/types.js";
 import type { AgentRuntimeInternal } from "../internal.js";
 import { getSessionShellSelectionFromConfig } from "../methods/session-shell-environment.js";
+import { scheduleTools } from "../methods/tools.js";
 import { prepareRuntimeProviderRequest } from "./runtime-provider-request-messages.js";
 import { createRefreshRuntimeHeadersBeforeModelAttempt } from "../methods/model-runtime-headers.js";
 import { createRuntimeModel, withModelInvocationContext } from "../methods/runtime-model.js";
@@ -56,7 +57,6 @@ export function captureProjectMemoryAgentContext(
       querySource: input.operation,
       skipTranscript: true,
     },
-    modelRequestSessionType: "other",
     modelCall: { operation: input.operation },
     refreshRuntimeHeadersBeforeAttempt: createRefreshRuntimeHeadersBeforeModelAttempt(runtime, {
       abortSignal: request.abortSignal,
@@ -107,7 +107,29 @@ export function prepareProjectMemoryAgentRequest(
   ).request;
 }
 
-export function createProjectMemoryAgentToolExecutor(
+/** Memory Agent 的工具按 Main 的调度执行：concurrentSafe 的并行，其余按顺序。 */
+export function createProjectMemoryAgentToolRunner(
+  runtime: AgentRuntimeInternal,
+  context: ProjectMemoryAgentContext,
+) {
+  const executor = createProjectMemoryAgentToolExecutor(runtime, context);
+  return async (
+    toolCalls: ExecutableToolCall[],
+    options: { abortSignal?: AbortSignal },
+  ): Promise<ToolExecutionResult[]> => {
+    const schedule = await scheduleTools.call(runtime, toolCalls as ToolCall[]);
+    const run = executor.executeSchedule(toolCalls, schedule, {
+      signal: options.abortSignal,
+      traceContext: context.traceContext,
+    });
+    for (;;) {
+      const next = await run.next();
+      if (next.done) return next.value;
+    }
+  };
+}
+
+function createProjectMemoryAgentToolExecutor(
   runtime: AgentRuntimeInternal,
   context: ProjectMemoryAgentContext,
 ) {

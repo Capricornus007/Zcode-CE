@@ -106,9 +106,9 @@ async function withBotsService(
       handle: (payload) => service.handleProviderCallbackResponse("webhook", payload),
       logLines,
     });
-    // 修复 ENOTEMPTY 竞态（task-23）：disposeAll 是 sync 派发，其内部的 readState 惰性
-    // v3 写入完成于 teardown 之后。teardown 必须等待 disposeAllAndWait 返回，
-    // 让仓库的在途写全部落盘后再删目录。
+    // 官方 3.15.1 引擎的关闭是异步的（disposeAll 只触发不等待）：state 文件锁的释放
+    // 在 disposeAllAndWait 里完成。立即 rm 会与残留句柄竞速（Windows 上 ENOTEMPTY/EPERM）。
+    // botsService.groups.test.ts 的 afterEach 同款写法。
     await service.disposeAllAndWait();
   } finally {
     console.log = originalLog;

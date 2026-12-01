@@ -3,9 +3,9 @@ import { z } from "zod";
 import type {
   ApiClient,
   ApiRequestInit,
+  CodingPlanRegularTpsRequest,
   CodingPlanUsageRequest,
   CodingPlanUsageSnapshot,
-  CodingPlanRegularTpsRequest,
   CodingPlanResetOpportunityRequest,
   CodingPlanResetOpportunityResult,
   CodingPlanResetScopeRequest,
@@ -744,8 +744,6 @@ export class BigModelUsageQuotaProvider {
     });
   }
 
-  // Modified by ZCode: 增量自上游 aac47556——Highspeed 常规 TPS 健康检查。只取 monitor 的
-  // Pro/Max decode speed 最后一个有效点，失败时带 HTTP 状态与诊断头告警再抛。
   async getCodingPlanRegularTps(request: CodingPlanRegularTpsRequest): Promise<number | undefined> {
     const startedAt = Date.now();
     let requestUrl: string | undefined;
@@ -996,7 +994,7 @@ function createCodingPlanResetHeaders(
   return headers;
 }
 
-function readCodingPlanResetErrorMessage(payload: unknown, fallback: string): string {
+function readApiErrorMessage(payload: unknown, fallback: string): string {
   if (!payload || typeof payload !== "object") {
     return fallback;
   }
@@ -1010,9 +1008,7 @@ function readCodingPlanResetErrorMessage(payload: unknown, fallback: string): st
   return fallback;
 }
 
-function readCodingPlanResetDiagnosticHeaders(
-  headers: Headers,
-): Record<string, string> | undefined {
+function readApiDiagnosticHeaders(headers: Headers): Record<string, string> | undefined {
   const result: Record<string, string> = {};
   for (const name of ["x-request-id", "x-trace-id", "x-span-id"] as const) {
     const value = headers.get(name)?.trim();
@@ -1060,11 +1056,11 @@ async function readCodingPlanResetApiJson(
 
   if (!response.ok) {
     throw new ApiError({
-      message: readCodingPlanResetErrorMessage(payload, `HTTP ${response.status}`),
+      message: readApiErrorMessage(payload, `HTTP ${response.status}`),
       url: input,
       method: init.method,
       status: response.status,
-      responseHeaders: readCodingPlanResetDiagnosticHeaders(response.headers),
+      responseHeaders: readApiDiagnosticHeaders(response.headers),
       cause: parseError,
     });
   }
@@ -1234,6 +1230,16 @@ async function readBestEffortBigModelMonitorData<TData extends object>(
 
 function readBigModelEnvelopeMessage(payload: { message?: string; msg?: string }): string {
   return payload.msg?.trim() || payload.message?.trim() || "";
+}
+
+function sanitizeMonitorDiagnosticUrl(url: string | undefined): string {
+  if (!url) return "<unknown-monitor-url>";
+  try {
+    const parsed = new URL(url);
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    return "<invalid-monitor-url>";
+  }
 }
 
 function hasExplicitBigModelSuccessSignal(payload: { code?: number; success?: boolean }): boolean {
@@ -1678,41 +1684,4 @@ function buildZaiQuotaUrl(env: NodeJS.ProcessEnv = process.env): string {
   // ZAI usage/quota 与 business login 共用业务域名。
   // 测试环境必须请求 配置的 ZAI Business origin，不能把测试 token 发送到生产 api.z.ai。
   return buildRuntimeZaiBusinessUrl(env, "/api/monitor/usage/quota/limit");
-}
-
-// Modified by ZCode: 增量自上游 aac47556——Highspeed TPS 对账用的小工具：错误 message、
-// 诊断头、以及对账时脱敏 query 的 URL。
-function readApiErrorMessage(payload: unknown, fallback: string): string {
-  if (!payload || typeof payload !== "object") {
-    return fallback;
-  }
-  const record = payload as Record<string, unknown>;
-  for (const key of ["error", "message", "msg", "detail"] as const) {
-    const value = record[key];
-    if (typeof value === "string" && value.trim()) {
-      return value.trim();
-    }
-  }
-  return fallback;
-}
-
-function readApiDiagnosticHeaders(headers: Headers): Record<string, string> | undefined {
-  const result: Record<string, string> = {};
-  for (const name of ["x-request-id", "x-trace-id", "x-span-id"] as const) {
-    const value = headers.get(name)?.trim();
-    if (value) {
-      result[name] = value;
-    }
-  }
-  return Object.keys(result).length > 0 ? result : undefined;
-}
-
-function sanitizeMonitorDiagnosticUrl(url: string | undefined): string {
-  if (!url) return "<unknown-monitor-url>";
-  try {
-    const parsed = new URL(url);
-    return `${parsed.origin}${parsed.pathname}`;
-  } catch {
-    return "<invalid-monitor-url>";
-  }
 }

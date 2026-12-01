@@ -124,6 +124,7 @@ export function buildToolExposure(input: ToolExposureInput) {
       if (mode === "local" && tool.name === TOOL_SEARCH_NAME)
         return {
           ...contract,
+          name: LOCAL_TOOL_SEARCH_NAME,
           description: LOCAL_TOOL_SEARCH_DESCRIPTION,
         };
       return mode === "native" && deferred.has(tool.name)

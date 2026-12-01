@@ -4,71 +4,132 @@ import {
   isCoreError,
   traceContextToLogContext,
   type CollaborationMode,
-  type PermissionBrokerRequest,
   type PermissionBrokerResult,
   type PermissionRuleset,
   type TraceContext,
   type ToolExecutionSpanWriter,
 } from "@zcode/contracts";
 import type { HookRunResult } from "../../hooks/index.js";
-import type { PermissionContext } from "../../permission/service.js";
-import type { ExecutableToolCall, ToolEntry, ToolExecutionResult } from "../types.js";
-import { normalizeToolExecutionInput } from "../input-normalization.js";
+import type {
+  ExecutableToolCall,
+  ToolEntry,
+  ToolRuntimePermissionCapabilityContext,
+} from "../types.js";
 import { resolveToolApproval } from "./approval-gate.js";
 import { createErrorResult, createPermissionErrorResult } from "./errors.js";
-import { emitPermissionDenied, emitPermissionRequested, emitPermissionResolved } from "./events.js";
-import { applyPreToolPermissionDecision, runPermissionRequestHooks } from "./hook-flow.js";
-import { racePermissionResponders } from "./permission-responder-race.js";
-import {
-  loadProjectPermissionRuleset,
-  persistProjectPermissionUpdates,
-} from "./permission-rules-persistence.js";
+import { emitPermissionDenied, emitPermissionResolved } from "./events.js";
+import { applyPreToolPermissionDecision } from "./hook-flow.js";
+import { applyMemoryFilePermission } from "./memory-file-permission.js";
 import {
   resolveRuntimePermissionCapability,
   resolveRuntimePermissionContext,
 } from "./permission-capability.js";
-import { buildDefaultPermissionUpdates } from "./permission-suggestions.js";
-import { recheckPermissionHookModifiedInput } from "./permission-input-recheck.js";
-// Modified by ZCode:F6：确认窗里批准前的调整落进入参（授权之后、handler 之前）。
+import { preparePermissionInput } from "./permission-input.js";
 import { applyPermissionInputAdjustments } from "./permission-input-adjustments.js";
+import { recheckPermissionHookModifiedInput } from "./permission-input-recheck.js";
+import { requestPermissionResponse } from "./permission-request.js";
+import {
+  interpretPermissionResponse,
+  type PermissionFlowResult,
+  type PermissionResponseTransition,
+} from "./permission-response.js";
+import {
+  loadProjectPermissionRuleset,
+  applyGrantedPermissionUpdates,
+} from "./permission-rules-persistence.js";
+import { buildDefaultPermissionUpdates } from "./permission-suggestions.js";
 import type { ToolExecutorDeps } from "./types.js";
 import { summarizeInput } from "./utils.js";
-import { validateInput } from "./validation.js";
-import { applyMemoryFilePermission } from "./memory-file-permission.js";
 
-// Modified by ZCode:F3（自上游 permission-response.ts 合并）：guarded 的 user-once 应答形状校验。
-// 单次确认不能被任何规则持久化（permissionUpdates / sessionPermissionUpdates 必须为空），
-// modify 必须带 modifiedInput；越界形状直接抛 InvalidInput，而不是替用户做决定。
-function validatePermissionResponse(response: PermissionBrokerResult, once: boolean): void {
-  if (
-    !response ||
-    !["allow", "deny", "modify", ...(once ? [] : ["escalate"])].includes(response.decision) ||
-    (response.reason !== undefined && typeof response.reason !== "string") ||
-    (response.permissionUpdates !== undefined &&
-      (!Array.isArray(response.permissionUpdates) ||
-        (once && response.permissionUpdates.length > 0))) ||
-    (response.decision === "modify" && response.modifiedInput === undefined) ||
-    (response.sessionPermissionUpdates !== undefined &&
-      (!Array.isArray(response.sessionPermissionUpdates) ||
-        (once && response.sessionPermissionUpdates.length > 0)))
-  ) {
-    throw createCoreError(
-      CoreErrorType.InvalidInput,
-      "Invalid permission response; single-use requests cannot persist project rules",
-      { recoverable: true },
-    );
-  }
+const READ_TOOL_NAME = "Read";
+
+type PermissionFlowContext = ToolRuntimePermissionCapabilityContext & {
+  workingDirectory: string;
+  workspaceRoot: string;
+};
+
+/**
+ * 只判断 Read 是否被模式或权限规则直接拒绝，不跑 hook、不弹确认、不发事件；规则只加载一次。
+ * Read 不涉及 memory 文件写权限，所以不经过 applyMemoryFilePermission。
+ */
+export async function areReadsDeniedWithoutPrompt(
+  deps: ToolExecutorDeps,
+  filePaths: readonly string[],
+  traceContext: TraceContext,
+): Promise<boolean[]> {
+  const entry = deps.registry.get(READ_TOOL_NAME);
+  if (!entry) return filePaths.map(() => true);
+  const mode = deps.getMode();
+  const context = resolvePermissionFlowContext(deps, mode);
+  const projectRules = await loadProjectPermissionRuleset(deps);
+  return filePaths.map((filePath) => {
+    const { decision } = checkStaticToolPermission(deps, {
+      context,
+      entry,
+      executionInput: { file_path: filePath },
+      mode,
+      projectRules,
+      toolName: READ_TOOL_NAME,
+    });
+    deps.logger?.debug("Tool permission evaluated without prompt", {
+      ...traceContextToLogContext(traceContext),
+      decision: decision.decision,
+      event: "tool.permission.evaluated",
+      mode,
+      module: "core.tool.executor",
+      reason: decision.reason,
+      ruleId: decision.ruleId,
+      toolName: READ_TOOL_NAME,
+    });
+    return decision.decision === "deny";
+  });
 }
 
-type ToolPermissionFlowResult =
-  | {
-      allowed: true;
-      executionInput: unknown;
-      permissionWaitMs?: number;
-      // Modified by ZCode:F6：确认窗调整中实际生效的那部分（applyInputAdjustments 的 applied）。
-      inputAdjustments?: Readonly<Record<string, unknown>>;
-    }
-  | { allowed: false; result: ToolExecutionResult };
+function resolvePermissionFlowContext(
+  deps: ToolExecutorDeps,
+  mode: CollaborationMode,
+  preparedContext?: ToolRuntimePermissionCapabilityContext,
+): PermissionFlowContext {
+  return {
+    ...resolveRuntimePermissionContext(deps),
+    ...preparedContext,
+    mode,
+    workingDirectory: preparedContext?.workingDirectory ?? deps.getWorkingDirectory(),
+    workspaceRoot: preparedContext?.workspaceRoot ?? deps.getWorkspaceRoot(),
+  };
+}
+
+// 模式与权限规则的静态判定；工具调用和无确认的 Read 判定共用，保证两边结论一致。
+function checkStaticToolPermission(
+  deps: ToolExecutorDeps,
+  input: {
+    context: PermissionFlowContext;
+    entry: ToolEntry;
+    executionInput: unknown;
+    mode: CollaborationMode;
+    projectRules: PermissionRuleset | null;
+    toolName: string;
+  },
+) {
+  const { context, entry, executionInput } = input;
+  const rulePolicy = entry.resolvePermissionRulePolicy?.(executionInput, context);
+  const decision = deps.permissionService.checkPermission(
+    {
+      toolName: input.toolName,
+      input: executionInput,
+      riskLevel: entry.metadata.riskLevel,
+      mode: input.mode,
+      planEnabled: deps.sessionModePort?.isPlanEnabled?.(),
+      prePlanMode: deps.sessionModePort?.getPrePlanMode(),
+      // 草稿预批与实际工具输入共用已准备的 cwd，不能在合并 Guarded 时漏传。
+      workingDirectory: context.workingDirectory,
+    },
+    resolveRuntimePermissionCapability(entry, executionInput, context),
+    input.projectRules,
+    rulePolicy,
+  );
+  return { decision, rulePolicy };
+}
 
 export async function resolveToolPermission(
   deps: ToolExecutorDeps,
@@ -80,24 +141,9 @@ export async function resolveToolPermission(
   traceContext: TraceContext,
   signal?: AbortSignal,
   telemetry?: ToolExecutionSpanWriter,
-): Promise<ToolPermissionFlowResult> {
-  const permissionContext: PermissionContext = {
-    toolName: toolCall.name,
-    input: executionInput,
-    riskLevel: entry.metadata.riskLevel,
-    mode,
-    prePlanMode: deps.sessionModePort?.getPrePlanMode(),
-    planEnabled: deps.sessionModePort?.isPlanEnabled?.(),
-    // workflow 草稿免确认要按工作目录解析相对路径，见 PermissionService 的
-    // isPreapprovedWorkflowDraftWrite。
-    workingDirectory: deps.getWorkingDirectory(),
-  };
-  const runtimePermissionContext = resolveRuntimePermissionContext(deps);
-  const rulePolicy = entry.resolvePermissionRulePolicy?.(executionInput, runtimePermissionContext);
-  const suggestedPermissionUpdates =
-    rulePolicy?.suggestedPermissionUpdates ??
-    buildDefaultPermissionUpdates(toolCall.name, executionInput, entry.permissionCapabilityGroup);
-
+  preparedContext?: ToolRuntimePermissionCapabilityContext,
+): Promise<PermissionFlowResult> {
+  const context = resolvePermissionFlowContext(deps, mode, preparedContext);
   let projectRules: PermissionRuleset | null;
   try {
     projectRules = await loadProjectPermissionRuleset(deps);
@@ -108,7 +154,6 @@ export async function resolveToolPermission(
         toolCall,
         createCoreError(CoreErrorType.StorageError, "Failed to load project permission rules", {
           cause: error instanceof Error ? error : undefined,
-          context: { sessionId: deps.sessionId, toolCallId: toolCall.id, toolName: toolCall.name },
           recoverable: true,
         }),
       ),
@@ -424,92 +469,242 @@ export async function resolveToolPermission(
         allowed: false,
         result: createErrorResult(
           toolCall,
-          createCoreError(
-            CoreErrorType.StorageError,
-            "Failed to persist project permission update",
-            {
-              cause: error instanceof Error ? error : undefined,
-              context: {
-                requestId,
-                sessionId: deps.sessionId,
-                toolCallId: toolCall.id,
-                toolName: toolCall.name,
-              },
-              recoverable: true,
-            },
-          ),
+          createCoreError(CoreErrorType.ToolCancelled, "Tool execution cancelled", {
+            recoverable: true,
+          }),
         ),
       };
+    const { decision: staticDecision, rulePolicy } = checkStaticToolPermission(deps, {
+      context,
+      entry,
+      executionInput,
+      mode,
+      projectRules,
+      toolName: toolCall.name,
+    });
+    let decision = staticDecision;
+    if (firstInput && decision.approvalMode !== "user-once") {
+      decision = applyPreToolPermissionDecision(decision, preToolHookResult, mode);
     }
-  }
-
-  if (resolvedPermission.sessionPermissionUpdates?.length) {
-    // 会话免确认：只进内存里的会话 ruleset，
-    // 与上面的项目级持久化互不可见。
-    deps.permissionService.grantSessionPermission(resolvedPermission.sessionPermissionUpdates);
-    deps.logger?.info("Session permission granted", {
+    firstInput = false;
+    decision = applyMemoryFilePermission({
+      decision,
+      executionInput,
+      memoryRoot: deps.getMemoryRoot?.(),
+      toolName: toolCall.name,
+      workingDirectory: context.workingDirectory,
+      workspaceRoot: context.workspaceRoot,
+    });
+    // 修复原因：统一审批流程曾丢失原日志合同；恢复关联字段，输入仍只记录结构摘要。
+    deps.logger?.debug("Tool permission evaluated", {
       ...traceContextToLogContext(traceContext),
-      event: "tool.permission.session_grant.applied",
+      decision: decision.decision,
+      event: "tool.permission.evaluated",
+      inputSummary: summarizeInput(toolCall.input),
+      mode,
       module: "core.tool.executor",
-      requestId,
-      status: "completed",
+      reason: decision.reason,
+      riskLevel: decision.riskLevel,
+      ruleId: decision.ruleId,
+      sideEffectScope: decision.sideEffectScope,
+      status:
+        decision.decision === "allow"
+          ? "completed"
+          : decision.decision === "ask"
+            ? "waiting"
+            : "failed",
       toolCallId: toolCall.id,
       toolName: toolCall.name,
-      updateCount: resolvedPermission.sessionPermissionUpdates.length,
     });
-  }
+    if (decision.allowed) {
+      telemetry?.setPermissionDecision(permissionWaitMs ? "granted" : "not_required");
+      return { allowed: true, executionInput, permissionWaitMs };
+    }
+    if (decision.decision === "deny") {
+      telemetry?.setPermissionDecision("denied");
+      await emitPermissionDenied(deps, toolCall, decision.reason, traceContext);
+      deps.logger?.warn("Tool permission denied", {
+        ...traceContextToLogContext(traceContext),
+        decision: decision.decision,
+        event: "tool.permission.denied",
+        mode,
+        module: "core.tool.executor",
+        reason: decision.reason,
+        ruleId: decision.ruleId,
+        status: "failed",
+        toolCallId: toolCall.id,
+        toolName: toolCall.name,
+      });
+      return {
+        allowed: false,
+        result: createPermissionErrorResult(toolCall, decision.reason, {
+          mode,
+          ruleId: decision.ruleId,
+        }),
+      };
+    }
 
-  telemetry?.setPermissionDecision("granted");
-  if (resolvedPermission.decision !== "modify") {
-    // Modified by ZCode:F6：确认窗的调整落进入参（声明了 applyInputAdjustments 的工具才应用）。
+    // 工具预览只能控制普通审批，不能覆盖 Guarded 的单次确认。
+    const approval =
+      decision.approvalMode === "user-once"
+        ? { gate: "ask" as const }
+        : resolveToolApproval(deps, toolCall, entry, executionInput, traceContext);
+    if (approval.gate === "proceed") {
+      telemetry?.setPermissionDecision("not_required");
+      return { allowed: true, executionInput, permissionWaitMs };
+    }
+
+    const requestId = "perm_" + crypto.randomUUID();
+    const startedAt = Date.now();
+    const suggestedPermissionUpdates =
+      decision.approvalMode === "user-once"
+        ? []
+        : (rulePolicy?.suggestedPermissionUpdates ??
+          buildDefaultPermissionUpdates(
+            toolCall.name,
+            executionInput,
+            entry.permissionCapabilityGroup,
+          ));
+    telemetry?.markPermissionRequested();
+    let transition: PermissionResponseTransition;
+    let resolved: PermissionBrokerResult;
+    try {
+      let outcome = await requestPermissionResponse({
+        deps,
+        toolCall,
+        input: executionInput,
+        decision,
+        mode,
+        requestId,
+        traceContext,
+        suggestedPermissionUpdates,
+        approval,
+        runHooks: hooksAvailable && decision.approvalMode !== "user-once",
+        signal,
+      });
+      hooksAvailable = false;
+      let rewrite: PermissionResponseTransition | undefined;
+      // 非 guarded 保留已发布的 Hook/project/Memory 重判范围与授权语义。
+      if (mode !== "guarded" && outcome.source === "hook" && outcome.result.decision === "modify") {
+        const normalized = preparePermissionInput(
+          outcome.result.modifiedInput ?? executionInput,
+          entry,
+          deps,
+        );
+        const recheck = recheckPermissionHookModifiedInput({
+          context,
+          deps,
+          entry,
+          mode,
+          modifiedInput: normalized,
+          projectRules,
+          toolCall,
+        });
+        if (recheck.permissionDecision?.decision === "ask") {
+          // 旧分支用同一 requestId 再次调用 broker，迟到响应可能批准新输入。
+          // 保留原有 project/Memory 重判范围，生命周期改走相同的结束→新建转换。
+          rewrite = { kind: "rewrite", input: normalized };
+        } else {
+          executionInput = normalized;
+          outcome = {
+            source: "hook",
+            result: {
+              ...outcome.result,
+              modifiedInput: undefined,
+              decision: recheck.permissionDecision?.decision === "deny" ? "deny" : "allow",
+              reason: recheck.permissionDecision?.reason ?? outcome.result.reason,
+            },
+          };
+        }
+      }
+      transition =
+        rewrite ??
+        interpretPermissionResponse({
+          deps,
+          toolCall,
+          entry,
+          input: executionInput,
+          mode,
+          decision,
+          outcome,
+          requestId,
+        });
+      resolved = { ...outcome.result, resolvedAt: outcome.result.resolvedAt ?? new Date() };
+    } catch (error) {
+      const coreError = isCoreError(error)
+        ? error
+        : createCoreError(
+            mode === "guarded" ? CoreErrorType.ToolExecutionFailed : CoreErrorType.PermissionDenied,
+            "Permission request failed",
+            {
+              cause: error instanceof Error ? error : undefined,
+              context: { requestId, toolCallId: toolCall.id, toolName: toolCall.name },
+              recoverable: true,
+            },
+          );
+      resolved = { decision: "deny", reason: coreError.message, resolvedAt: new Date() };
+      transition = {
+        kind: "complete",
+        result: { allowed: false, result: createErrorResult(toolCall, coreError) },
+      };
+    }
+    permissionWaitMs += Math.max(0, Date.now() - startedAt);
+    // 只有此处结束请求：校验错误、取消、改写和正常响应都发一次终态。
+    await emitPermissionResolved(deps, toolCall, requestId, resolved, traceContext);
+    deps.logger?.info("Tool permission resolved", {
+      ...traceContextToLogContext(traceContext),
+      event: "tool.permission.resolved",
+      module: "core.tool.executor",
+      requestId,
+      mode,
+      ruleId: decision.ruleId,
+      decision: resolved.decision,
+      reason: resolved.reason,
+      status:
+        resolved.decision === "allow" || resolved.decision === "modify" ? "completed" : "failed",
+      toolCallId: toolCall.id,
+      toolName: toolCall.name,
+    });
+    if (transition.kind === "rewrite") {
+      executionInput = transition.input;
+      continue;
+    }
+    const result = transition.result;
+    telemetry?.setPermissionDecision(result.allowed ? "granted" : "denied");
+    if (!result.allowed) return result;
+    if (signal?.aborted)
+      return {
+        allowed: false,
+        result: createErrorResult(
+          toolCall,
+          createCoreError(CoreErrorType.ToolCancelled, "Tool execution cancelled", {
+            recoverable: true,
+          }),
+        ),
+      };
+    const updateFailure = await applyGrantedPermissionUpdates({
+      deps,
+      permissionUpdates: resolved.permissionUpdates,
+      requestId,
+      sessionPermissionUpdates: resolved.sessionPermissionUpdates,
+      toolCall,
+      traceContext,
+    });
+    if (updateFailure) return { allowed: false, result: updateFailure };
     const adjusted = applyPermissionInputAdjustments({
       deps,
       entry,
       toolCall,
-      executionInput: useNormalizedHookModifiedInput
-        ? normalizedHookModifiedInput
-        : executionInput,
-      adjustments: resolvedPermission.inputAdjustments,
+      executionInput: result.executionInput,
+      adjustments: resolved.inputAdjustments,
       traceContext,
     });
     if (!adjusted.ok) return { allowed: false, result: adjusted.result };
     return {
-      allowed: true,
+      ...result,
       executionInput: adjusted.executionInput,
       permissionWaitMs,
       ...(adjusted.applied === undefined ? {} : { inputAdjustments: adjusted.applied }),
     };
   }
-
-  const modifiedInput = useNormalizedHookModifiedInput
-    ? normalizedHookModifiedInput
-    : normalizeToolExecutionInput({
-        entry,
-        input: resolvedPermission.modifiedInput ?? executionInput,
-        logger: deps.logger,
-        source: "permission",
-      });
-  const modifiedInputValidation = validateInput(modifiedInput, entry);
-  if (modifiedInputValidation) {
-    return {
-      allowed: false,
-      result: createErrorResult(toolCall, modifiedInputValidation),
-    };
-  }
-  // Modified by ZCode:F6：modify 与调整叠加时先走 schema 校验，再把调整落在最终入参上。
-  const adjustedModify = applyPermissionInputAdjustments({
-    deps,
-    entry,
-    toolCall,
-    executionInput: modifiedInput,
-    adjustments: resolvedPermission.inputAdjustments,
-    traceContext,
-  });
-  if (!adjustedModify.ok) return { allowed: false, result: adjustedModify.result };
-  return {
-    allowed: true,
-    executionInput: adjustedModify.executionInput,
-    permissionWaitMs,
-    ...(adjustedModify.applied === undefined ? {} : { inputAdjustments: adjustedModify.applied }),
-  };
 }

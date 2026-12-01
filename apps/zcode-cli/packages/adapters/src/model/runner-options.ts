@@ -1,6 +1,7 @@
 import { Output, jsonSchema } from "ai";
 import type { ModelToolChoice } from "@zcode/contracts";
 import type { EnvRecord } from "./model-execution.js";
+import { toolSearchHeaders } from "./tool-search.js";
 import { toAiSdkMessages } from "./transform.js";
 import { toAiSdkTools } from "./tool-transform.js";
 import type {
@@ -18,7 +19,7 @@ type ExperimentalIncludeWithResponseBody = {
 };
 
 /** zcode-plan 业务码常只出现在 finish chunk 的 response.body，流式路径需显式开启。 */
-function shouldIncludeStreamResponseBody(resolved: ResolvedAiSdkModel): boolean {
+export function shouldIncludeStreamResponseBody(resolved: ResolvedAiSdkModel): boolean {
   return (
     resolved.providerKind === "openai-compatible" && resolved.accountAccess?.mode === "start-plan"
   );
@@ -28,8 +29,10 @@ function mergeRequestHeaders(
   providerHeaders: Record<string, string> | undefined,
   attributionHeaders: Record<string, string>,
 ): Record<string, string> {
+  // 通用大小写去重会改变旧归因头的 SDK 合并结果；只剔除调用上下文独占的 query-source 与
+  // session-features 静态值。
   return {
-    ...providerHeaders,
+    ...withoutContextOwnedModelHeaders(providerHeaders),
     ...attributionHeaders,
   };
 }
@@ -59,6 +62,7 @@ export function createGenerateTextOptions(input: {
   return removeUndefined({
     model: input.resolved.model,
     messages: toAiSdkMessages(input.request.messages, {
+      toolSearchEnabled: input.request.toolSearchEnabled,
       apiFormat: resolveProviderApiFormat(providerOptions),
       providerOptions,
       providerKind: input.resolved.providerKind,
@@ -66,6 +70,7 @@ export function createGenerateTextOptions(input: {
       toolSearchEnabled: input.request.toolSearchEnabled,
     }),
     tools: toAiSdkTools(input.request.tools, {
+      toolSearchEnabled: input.request.toolSearchEnabled,
       providerKind: input.resolved.providerKind,
       modelId: input.resolved.modelId,
       requiresMfjsToolSchema: input.resolved.properties.requiresMfjsToolSchema,
@@ -122,6 +127,7 @@ export function createStreamTextOptions(input: {
   return removeUndefined({
     model: input.resolved.model,
     messages: toAiSdkMessages(input.request.messages, {
+      toolSearchEnabled: input.request.toolSearchEnabled,
       apiFormat: resolveProviderApiFormat(providerOptions),
       providerOptions,
       providerKind: input.resolved.providerKind,
@@ -129,6 +135,7 @@ export function createStreamTextOptions(input: {
       toolSearchEnabled: input.request.toolSearchEnabled,
     }),
     tools: toAiSdkTools(input.request.tools, {
+      toolSearchEnabled: input.request.toolSearchEnabled,
       providerKind: input.resolved.providerKind,
       modelId: input.resolved.modelId,
       requiresMfjsToolSchema: input.resolved.properties.requiresMfjsToolSchema,

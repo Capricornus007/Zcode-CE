@@ -13,17 +13,16 @@ import type {
   CommandResult,
 } from "@zcode/shared/zcode-protocol-v4";
 import type { SteerTurnOptions, SubmitPromptOptions } from "../../../app/types.js";
-import { runWithSessionResidencyFinalization } from "../../../zcode-protocol/session-residency.js";
+import { runWithSessionResidencyFinalization } from "../../../session-execution/index.js";
 import { inputIntentMetadata } from "../input-intent.js";
 import { requireRecord } from "../record-access.js";
 import type { V4CommandCoreHost, V4SessionRecordView } from "../types.js";
 import {
   applyHeldQueueDisposition,
   enqueueDeferredInputForBusyWork,
-  resetHeldQueueForSubmittedModelChange,
   resolveSubmittedExecutionState,
   V4InputAdmissionRejectedError,
-} from "./session-flow.js";
+} from "../input-admission.js";
 
 /** goal/compact 组的裁决拒绝（gateway 捕获后进 ACK failed，message 透传给客户端）。 */
 export class V4GoalCompactRejectedError extends Error {
@@ -47,7 +46,7 @@ export class V4GoalCompactRejectedError extends Error {
 const manualCompactControllers = new WeakSet<AbortController>();
 
 /**
- * compact：手动上下文压缩（v4 payload 为空对象，无 instructions 变体）。
+ * compact：手动上下文压缩，模型选择固定在命令接收边界，无 instructions 变体。
  *
  * barrier 语义：
  * 1. running/goal verifier/goal continuation/tool work → typed compact intent 入 FIFO。
@@ -81,12 +80,19 @@ async function compact(
     throw new V4GoalCompactRejectedError("restoreWarning", record.restoreWarning.message);
   }
 
+  // 旧 compact 没有携带选择，导致菜单 B 被忽略；旧客户端也在此固定会话选择，
+  // 不能等模型就绪或排队结束后再读可变 Session。只取模型，不消费草稿模式/Plan。
+  const payload = envelope.payload as CommandPayloadMap["compact"];
+  const modelSelection = structuredClone(
+    resolveSubmittedExecutionState(record, payload).modelSelection,
+  );
   const routingMode = host.getInputRoutingMode?.(record.app.sessionId) ?? null;
   const busy = Boolean(record.activeAbortController) || Boolean(activeTurn);
   if (busy || routingMode === "enqueue" || routingMode === "guide" || routingMode === "choice") {
     const intent = inputIntentMetadata(envelope, {
       requestedDelivery: "queue",
       text: "/compact",
+      modelSelection,
     });
     const queueOptions = {
       commandKind: "compact" as const,
@@ -114,7 +120,14 @@ async function compact(
     return undefined;
   }
 
-  await startManualCompact(host, record, envelope.commandId);
+  await startManualCompact(host, record, {
+    inputId: envelope.commandId,
+    intent: inputIntentMetadata(envelope, {
+      requestedDelivery: "startNow",
+      text: "/compact",
+      modelSelection,
+    }),
+  });
   return undefined;
 }
 
@@ -122,8 +135,11 @@ async function compact(
 export async function startManualCompact(
   host: V4CommandCoreHost,
   record: V4SessionRecordView,
-  inputId: string,
-  foregroundPromotionLeaseId?: string,
+  params: {
+    inputId: string;
+    intent: NonNullable<SubmitPromptOptions["intent"]>;
+    foregroundPromotionLeaseId?: string;
+  },
 ): Promise<void> {
   if (record.restoreWarning) {
     throw new V4GoalCompactRejectedError("restoreWarning", record.restoreWarning.message);
@@ -138,9 +154,8 @@ export async function startManualCompact(
   manualCompactControllers.add(abortController);
   void runWithSessionResidencyFinalization(record, () =>
     runCompactTurnInBackground(host, record, {
+      ...params,
       abortController,
-      foregroundPromotionLeaseId,
-      inputId,
     }),
   ).catch(() => {
     // 后台 compact 的错误经事件流（CompactStarted/终态 marker）降级上报；兜底防 unhandled rejection。
@@ -154,6 +169,7 @@ async function runCompactTurnInBackground(
     abortController: AbortController;
     foregroundPromotionLeaseId?: string;
     inputId: string;
+    intent: NonNullable<SubmitPromptOptions["intent"]>;
   },
 ): Promise<void> {
   const startedAt = Date.now();
@@ -168,6 +184,7 @@ async function runCompactTurnInBackground(
     await record.app.submitPrompt("/compact", {
       abortSignal: params.abortController.signal,
       inputId: params.inputId,
+      intent: params.intent,
     });
   } catch (error) {
     lifecycleStatus = params.abortController.signal.aborted ? "cancelled" : "failed";
@@ -249,8 +266,6 @@ async function sendGoalCommand(
   if (objective.length === 0) {
     throw new V4GoalCompactRejectedError("emptyObjective", "Usage: /goal <objective>");
   }
-  // 同 sendText：在任何 await 之前快照会话选型（见 resetHeldQueueForSubmittedModelChange 注释）。
-  const sessionSelectionBeforeSubmit = record.app.runtime?.getSessionModelSelection?.();
   const submittedExecutionState = resolveSubmittedExecutionState(record, payload);
   if (submittedExecutionState.planEnabled) {
     throw new V4GoalCompactRejectedError(
@@ -260,16 +275,6 @@ async function sendGoalCommand(
   }
   const submissionIntent = (options: Parameters<typeof inputIntentMetadata>[1]) =>
     inputIntentMetadata(envelope, { ...options, ...submittedExecutionState });
-  // spec 130 §4.6：/goal 同样携带标准 Selection，与 sendText 同一判据（见彼处注释）。
-  // 只在显式携带 modelSelection 时复位：缺省表示沿用会话现值（resolveSubmittedExecutionState
-  // 会从 runtime 补齐），不是用户切模型的意图。判据件内部仍按「是否真的变更」做幂等短路。
-  const resetHeldQueueIfSelectionSubmitted = async (): Promise<void> => {
-    if (!payload.modelSelection) return;
-    await resetHeldQueueForSubmittedModelChange(host, record, {
-      previousSelection: sessionSelectionBeforeSubmit,
-      nextSelection: submittedExecutionState.modelSelection,
-    });
-  };
   const routingMode = host.getInputRoutingMode?.(record.app.sessionId) ?? null;
   if (record.activeAbortController || routingMode === "enqueue" || routingMode === "guide") {
     // /goal 是目标控制命令，active turn 中不能直接写 target；
@@ -285,8 +290,6 @@ async function sendGoalCommand(
         intent: submissionIntent({ requestedDelivery: "queue", text: objective }),
       })
     ) {
-      // 入队成功同样复位（与 sendText 的 queued 分支同一裁决）。
-      await resetHeldQueueIfSelectionSubmitted();
       return undefined;
     }
     const queued = await record.app.steerTurn(queuedText, {
@@ -305,7 +308,6 @@ async function sendGoalCommand(
         `goal input queue rejected: ${queued.reason}`,
       );
     }
-    await resetHeldQueueIfSelectionSubmitted();
     return undefined;
   }
   await applyGoalCommand(host, record, {
@@ -316,7 +318,6 @@ async function sendGoalCommand(
     objective,
     intent: submissionIntent({ requestedDelivery: "startNow", text: objective }),
   });
-  await resetHeldQueueIfSelectionSubmitted();
   return undefined;
 }
 

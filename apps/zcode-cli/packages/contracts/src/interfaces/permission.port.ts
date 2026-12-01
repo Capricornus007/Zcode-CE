@@ -22,6 +22,8 @@ export interface PermissionRuleValue {
 }
 
 export interface PermissionRuleset {
+  /** 群协作任务的记忆授权仅在当前 session 内生效。 */
+  scope?: "session";
   version?: 1;
   allow?: PermissionRuleValue[];
   deny?: PermissionRuleValue[];
@@ -50,7 +52,6 @@ export type PermissionBrokerReasonSource = "plan_approval_feedback" | "workflow_
 export type PermissionOptionsPolicy = "no-always-allow" | "session-always-allow";
 
 export interface PermissionBrokerRequest {
-  // Modified by ZCode:F3/F6。user-once：单次执行的不可绕过确认（guarded 危险命令）。
   approvalMode?: "user-once";
   requestId: string;
   sessionId: SessionId;
@@ -85,9 +86,11 @@ export interface PermissionBrokerResult {
    */
   sessionPermissionUpdates?: PermissionUpdate[];
   /**
-   * Modified by ZCode:F6。用户在确认窗里批准前改过的字段，键取工具自己的入参字段名；
-   * null = 回到该字段默认。只在 allow 上携带，只有声明了 applyInputAdjustments 的工具
-   * 才应用（CreateWorkflow / AmendWorkflow）。
+   * Fields the user changed in the confirmation window before approving, keyed by the tool's own
+   * input field names; `null` means "back to the field's default". Carried only on an allow and
+   * applied only by a tool that declares `applyInputAdjustments` (CreateWorkflow and
+   * AmendWorkflow: docs/dynamic-workflow/launch.md「Adjusting the settings in the window」).
+   * Synthesized by the broker from the v4 answer's `content`.
    */
   inputAdjustments?: Readonly<Record<string, unknown>>;
   resolvedAt?: Date;
@@ -104,5 +107,8 @@ export interface PermissionBrokerPort {
   requestPermission(
     request: PermissionBrokerRequest,
     options?: PermissionBrokerRequestOptions,
-  ): Promise<PermissionBrokerResult>;
+  ): Promise<PermissionBrokerResult> & {
+    /** 异步登记时必须提供；缺省表示调用内同步登记。仅表示可响应，不持有授权状态。 */
+    readonly registered?: Promise<void>;
+  };
 }

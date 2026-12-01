@@ -12,6 +12,7 @@ import {
   zcodeAutomationCreateResultSchema,
   zcodeAutomationDeleteResultSchema,
   zcodeAutomationListResultSchema,
+  zcodeAutomationPauseResultSchema,
   zcodeAutomationUpdateResultSchema,
   zcodeProtocolMethods,
   type ZCodeAutomationProtocol,
@@ -22,14 +23,14 @@ import {
   type ZCodeProtocolSessionRecord,
 } from "./server-types.js";
 
-const AUTOMATION_CREATE_FROM_AUTOMATION_RUN_ERROR =
+export const AUTOMATION_CREATE_FROM_AUTOMATION_RUN_ERROR =
   "Cannot create a scheduled task while running a scheduled task.";
 
-const AUTOMATION_CREATE_IN_BOUND_SESSION_ERROR =
+export const AUTOMATION_CREATE_IN_BOUND_SESSION_ERROR =
   "Cannot create a scheduled task inside a session that already belongs to a scheduled task. " +
   "Ask the user to start a new chat to create another scheduled task.";
 
-const AUTOMATION_CREATE_BOUND_SESSION_CHECK_ERROR =
+export const AUTOMATION_CREATE_BOUND_SESSION_CHECK_ERROR =
   "Cannot verify whether this session belongs to a scheduled task. Try again later.";
 
 /**
@@ -51,6 +52,14 @@ export function createProtocolAutomationPort(
   // 之前会导致 activeSession 命中失败、权限/思考等级丢失（模型有 createContext 兜底才幸存）。
   resolveOwnSession?: () => ZCodeProtocolSessionRecord | undefined,
 ): AutomationPort {
+  // 共享连接不能借用首个工作区；包括只有 automationId 或空参数的列表请求。
+  const requestClient: typeof context.requestClient = (...args) => {
+    if (!context.sessionWorkspaceRoutingEnabled) return context.requestClient(...args);
+    const workspace = resolveOwnSession?.()?.workspace;
+    if (!workspace) throw new Error("Session workspace is unavailable");
+    const [method, params, schema, ...options] = args;
+    return context.requestClient(method, { ...(params as object), workspace }, schema, ...options);
+  };
   return {
     async create(input, createContext) {
       // 优先用归属 session（本工具运行所在会话）；退回按 createContext.sessionId 查 legacy map。
@@ -73,7 +82,7 @@ export function createProtocolAutomationPort(
         let bound: boolean;
         try {
           try {
-            const result = await context.requestClient(
+            const result = await requestClient(
               zcodeProtocolMethods.automationCheckTaskBinding,
               { targetTaskId: ownSessionId },
               zcodeAutomationCheckTaskBindingResultSchema,
@@ -86,7 +95,7 @@ export function createProtocolAutomationPort(
             // 协议版本仍为 1，新 CLI 连接升级前仍存活或远端的旧 Host 时，专用归属
             // 方法会返回 -32601。只有“方法不存在”能证明是能力差异，此时回退旧版列表筛选；
             // 数据库、传输和协议错误仍交给外层 fail-closed，不能误判为未绑定。
-            const legacyResult = await context.requestClient(
+            const legacyResult = await requestClient(
               zcodeProtocolMethods.automationList,
               {},
               zcodeAutomationListResultSchema,
@@ -111,6 +120,9 @@ export function createProtocolAutomationPort(
       }
       // CronCreate 的工具上下文只携带了部分配置，导致权限或思考等级在跨层时丢失。
       // 协议边界按 sessionId 读取活跃 runtime，确保保存的是用户触发工具当下看到的配置。
+      // 定时任务只继承会话稳定 Selection：加速卡等单轮执行走 modelExecution
+      // （selectionScope=execution），从不改写 Session Selection，因此这里读到的一定不是
+      // turn-only 模型，不需要再区分持久/临时两套读取路径。
       const runtimeModelSelection =
         activeSession?.app.runtime.getSessionModelSelection() ??
         (() => {
@@ -124,7 +136,7 @@ export function createProtocolAutomationPort(
       const hasIntervalCarrier = input.intervalUnit !== undefined && input.interval !== undefined;
       let result;
       try {
-        result = await context.requestClient(
+        result = await requestClient(
           zcodeProtocolMethods.automationCreate,
           {
             // 相对时间不由模型换算绝对时刻；兼容协议仍要求 cronExpr，服务层会用真实时钟覆盖占位值。
@@ -143,8 +155,6 @@ export function createProtocolAutomationPort(
             ...(runtimeModelSelection ? { modelSelection: runtimeModelSelection } : {}),
             ...(runtimeMode ? { mode: runtimeMode === "auto" ? "build" : runtimeMode } : {}),
             ...(createContext?.sessionId ? { targetTaskId: createContext.sessionId } : {}),
-            // Bot 来源 turn 的回推地址：只在本轮 turn 内有效（prompt-turn 写入并在结束时恢复），
-            // 经 automationCreate 协议带给服务层落库，scheduler 终态按它回推 Bot 会话。
             ...(activeSession?.activeBotDeliveryTarget
               ? { botDeliveryTarget: activeSession.activeBotDeliveryTarget }
               : {}),
@@ -196,7 +206,7 @@ export function createProtocolAutomationPort(
     },
     async update(input) {
       const hasIntervalCarrier = input.intervalUnit !== undefined && input.interval !== undefined;
-      const result = await context.requestClient(
+      const result = await requestClient(
         zcodeProtocolMethods.automationUpdate,
         {
           automationId: input.id,
@@ -222,7 +232,7 @@ export function createProtocolAutomationPort(
       return toCronAutomation(result.automation);
     },
     async list() {
-      const result = await context.requestClient(
+      const result = await requestClient(
         zcodeProtocolMethods.automationList,
         {},
         zcodeAutomationListResultSchema,
@@ -230,12 +240,22 @@ export function createProtocolAutomationPort(
       return result.automations.map(toCronAutomation);
     },
     async delete(input) {
-      const result = await context.requestClient(
+      const result = await requestClient(
         zcodeProtocolMethods.automationDelete,
         { automationId: input.id },
         zcodeAutomationDeleteResultSchema,
       );
       return result.deleted;
+    },
+    async pause(input) {
+      // 目标 id 由 core 执行器从 loop automationId 注入，这里只透传给 Host 做条件暂停；
+      // 旧 Host 不认识 automation/pause 时返回 -32601，直接作为工具错误冒泡，不做兜底。
+      const result = await requestClient(
+        zcodeProtocolMethods.automationPause,
+        { automationId: input.id },
+        zcodeAutomationPauseResultSchema,
+      );
+      return result.paused;
     },
   };
 }
@@ -248,8 +268,6 @@ function normalizeCronAutomationMode(
       return undefined;
     case "plan":
     case "edit":
-    // Modified by ZCode: 增量自上游 aac47556——guarded 模式（自主模式危险命令执行前征求确认）；
-    // dontAsk / bypassPermissions 并入 yolo、default / acceptEdits 并入 build，union 扩容后 switch 须穷尽。
     case "guarded":
     case "yolo":
     case "build":
@@ -258,8 +276,8 @@ function normalizeCronAutomationMode(
     case "bypassPermissions":
       return "yolo";
     case "default":
-    case "acceptEdits":
     case "auto":
+    case "acceptEdits":
     case "autoEdit":
       return "build";
     default: {

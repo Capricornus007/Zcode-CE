@@ -1,6 +1,7 @@
 import type {
   LoadCliMcpFromUserDirectoryRequest,
   LoadCliMcpFromUserDirectoryResult,
+  McpDataSyncPayload,
   McpSyncCandidateListResult,
   McpSyncExportResult,
   McpSyncExportedServer,
@@ -15,9 +16,10 @@ import type {
   ZCodeWorkspaceMcpTrustResult,
 } from "@zcode/shared";
 import { ServiceChannels } from "@zcode/shared";
+import type { IDataSyncCategoryService } from "../data-sync/contract.js";
 import { createServiceDescriptor } from "../descriptors.js";
 
-export interface IMcpSyncService {
+export interface IMcpSyncService extends IDataSyncCategoryService<McpDataSyncPayload> {
   loadMcpFromUserDirectory(
     request?: LoadCliMcpFromUserDirectoryRequest,
   ): Promise<LoadCliMcpFromUserDirectoryResult>;

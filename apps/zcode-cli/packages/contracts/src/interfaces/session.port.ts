@@ -1,3 +1,4 @@
+import type { GenUiModelContext } from "@zcode/shared/gen-ui";
 import type { RuntimeInputPresentation } from "./runtime-input-presentation.js";
 // ============================================================
 // Session Ports - Core interfaces for session management
@@ -129,6 +130,7 @@ export interface TargetCompletionVerificationProjectionInfo {
 }
 
 export interface PendingPermission {
+  approvalMode?: "user-once";
   requestId?: string;
   toolCallId: string;
   toolName: string;
@@ -151,6 +153,8 @@ export interface PendingSteerInputInfo {
   commandKind?: TurnSteerCommandKind;
   source?: TurnSteerSource;
   inputPresentation?: RuntimeInputPresentation;
+  /** Host 准入注入的可信 automation 身份；队列提升时必须原样恢复。 */
+  automationId?: string;
   /** 当前排队输入附带的工具隐藏列表；automation busy 入队必须在消费时继续生效。 */
   toolDisallowlist?: readonly string[];
   queuedAt: Date;
@@ -258,6 +262,10 @@ export interface Session {
 }
 
 export interface TurnSteerInput {
+  /** 临时执行的选型不可成为普通 Session 续跑默认；不包含请求凭据。 */
+  modelSelectionScope?: "execution";
+  /** 仅加速卡输入携带普通模型快照，不含凭据；用于接纳时更新 Session。 */
+  highspeedFallbackSelection?: ModelSelection;
   input: string;
   inputId?: string;
   queryId?: QueryId;
@@ -270,6 +278,8 @@ export interface TurnSteerInput {
   attachments?: PendingTurnAttachment[];
   pendingInputId?: string;
   traceContext?: TraceContext;
+  /** Host 准入注入的可信 automation 身份；不能从 inputId/queryId 推断。 */
+  automationId?: string;
   /** 当前输入消费时不向 provider 暴露的工具名。 */
   toolDisallowlist?: readonly string[];
 }
@@ -285,7 +295,7 @@ export type TurnSteerSource = "plan_approval_feedback" | "workflow_refine_feedba
  */
 export type TurnSteerDeliveryMode = "guide" | "queue";
 
-// Modified by ZCode:X1/F2。message.data metadata.highspeed 的持久化契约；不包含运行时凭据。
+/** message.data metadata.highspeed 的持久化契约；不包含运行时凭据。 */
 export interface HighspeedMessageMetadata {
   schemaVersion: 1;
   cardId: string;
@@ -309,9 +319,12 @@ export interface HighspeedMessageMetadata {
 }
 
 /** 协议无关的输入 intent metadata；bootstrap v4 在事件边界组装为 ConversationInputIntent。 */
+export type TurnInputSourceMetadata =
+  | { kind: "pluginUi"; pluginId: string; toolCallId: string }
+  | { kind: "genUi"; path: string; title?: string };
+
 export interface TurnInputIntentMetadata {
   planEnabled?: boolean;
-  // Modified by ZCode:X1。纯引用编辑：编辑后的输入可以只含对话引用而正文为空，intent 必须携带引用快照。
   conversationQuotes?: Array<{
     text: string;
     path?: string;
@@ -320,6 +333,47 @@ export interface TurnInputIntentMetadata {
     messageId?: string;
     sentAt?: string;
   }>;
+  inputOrigin?: "desktop" | "mobile";
+  botGroupSource?: {
+    botIdentity?: { name: string; openId?: string };
+    mentionedBot?: boolean;
+    appId?: string;
+    contentParts?: import("@zcode/shared").ChannelContentPart[];
+    messages?: Array<{
+      mentionedBot?: boolean;
+      messageId: string;
+      senderId: string;
+      senderName: string;
+      text: string;
+      attachmentIndexes: number[];
+      contentParts?: import("@zcode/shared").ChannelContentPart[];
+    }>;
+    /** 入队时由 Host 注入，历史资源请求不能借用后续重新授权的版本。 */
+    authorizationId?: string;
+    botId: string;
+    provider: "feishu" | "lark";
+    chatId: string;
+    threadId?: string;
+    rootMessageId?: string;
+    topicContext?: {
+      checkpoint: string;
+      hasGap: boolean;
+      messages: Array<{
+        id: string;
+        chatId: string;
+        threadId: string;
+        senderId: string;
+        senderType: "user" | "app";
+        text: string;
+        createdAt: number;
+        kind: string;
+        deleted?: boolean;
+      }>;
+    };
+    senderId: string;
+    senderName: string;
+    messageId: string;
+  };
   sourceCommandId: string;
   queueItemId: string;
   clientId: string;
@@ -342,9 +396,12 @@ export interface TurnInputIntentMetadata {
     mime: string;
     bytes: number;
     previewRef?: string;
+    sourceKind?: "clipboard-text" | "topic-history";
+    messageCount?: number;
   }>;
-  // Modified by ZCode:X1/F2。加速卡的持久化元数据（不含凭据）；编辑重发时据此判定卡片是否本次重新抽取。
   highspeed?: HighspeedMessageMetadata;
+  /** 发送时冻结的页面状态；不得混入用户正文或出队时重新读取。 */
+  genUiContext?: GenUiModelContext;
   sharedContextRefs?: Array<{
     kind: "shared_context_import";
     context_id: string;
@@ -355,6 +412,8 @@ export interface TurnInputIntentMetadata {
     queueItemId?: string;
     clientId?: string;
   };
+  /** 插件 UI 代发（MCP Apps ui/message）的来源；用户亲自输入时缺省。 */
+  source?: TurnInputSourceMetadata;
 }
 
 /** queue 内保留尚未 resolve 的附件描述；消费时与普通 turn 使用同一 resolver。 */
@@ -362,7 +421,8 @@ export interface PendingTurnAttachment {
   type: "file" | "image" | "video" | "pdf" | "url";
   path?: string;
   content?: string;
-  sourceKind?: "clipboard-text";
+  sourceKind?: "clipboard-text" | "topic-history";
+  messageCount?: number;
   filename?: string;
   mimeType?: string;
   sizeBytes?: number;
@@ -380,6 +440,8 @@ export interface PendingTurnInput {
   delivery?: TurnSteerDeliveryMode;
   intent?: TurnInputIntentMetadata;
   attachments?: PendingTurnAttachment[];
+  /** Host 准入注入的可信 automation 身份；队列编辑和提升必须原样保留。 */
+  automationId?: string;
   /** 当前 pending input drain 后不向 provider 暴露的工具名。 */
   toolDisallowlist?: readonly string[];
   turnId: TurnId;

@@ -11,21 +11,21 @@ import type { TimelineRail, TimelineStation, WorkflowTimelineModel } from "./tim
  * 问一句「头在哪、尾巴要不要多 40px」，规则全在这里。无 React、无 DOM、无时间。
  *
  * 一个留白就是一个阶段（id = 站点 id、name = 字面量，规则 9012 保证名字唯一）：
- *   - 开着：display 的 `holes[]` 列出它（是否尾巴）；run 停在它上时 `run.holes` 说它 waiting。
- *   - 补全了：display 的 `holes[]` 不再列它；它写下的阶段与站点带 `fill: <它的 id>`。有阶段的补全，
- *     体的站站在留白的位置，留白只剩一个头（笔 · 名）悬在它们之上；没有阶段的补全，留白自己
+ *   - **开着**：display 的 `holes[]` 列出它（是否尾巴）；run 停在它上时 `run.holes` 说它 waiting。
+ *   - **补全了**：display 的 `holes[]` 不再列它；它写下的阶段与站点带 `fill: <它的 id>`。有阶段的补全，
+ *     体的站站在留白的位置，留白只剩一个**头**（笔 · 名）悬在它们之上；没有阶段的补全，留白自己
  *     的阶段装着体的 ask，站保留名字、名字旁进一枚笔标。
  * 补全后的名字在 display 上没有落点（它不是站点了），所以从 `run.holes` 取；没有 run 的静态图
  * （确认窗、补全行）由调用方递 `holeLabels`；两处都没有时退回站点 id——总比空着强。
  * 留白的类型（`hole<T>` 的 T）线上有、界面上没有：它是编译契约，不是给用户读的。
  *
- * 嵌套：补全里可以再留白。留白 id 是名字键（`hole#<8 位十六进制>`），不随深度增长，所以嵌套
- * 关系不在 id 里：一个留白自己的阶段 / 站带 `fill: <包着它的留白>`（顶层留白没有），由此得出
+ * **嵌套**：补全里可以再留白。留白 id 是名字键（`hole#<8 位十六进制>`），不随深度增长，所以嵌套
+ * 关系不在 id 里：一个留白**自己的**阶段 / 站带 `fill: <包着它的留白>`（顶层留白没有），由此得出
  * 父表 {@link HoleTable.parents}。外层的头覆盖「`fill` 是它或它里面任一层留白」的全部站，内层的区域
  * 落在外层的里面；头按 `from` 升序、同起点外层在前（区域先画外层、内层叠在上面）。
  * 修复原因：2026-09-29 之前 id 逐层拼接（`hole#1/hole#1`），接龙八九步就顶到协议的 64 字符上界。
  *
- * 站的 `fill` 回答「这一站属于哪片补全区域」：一般就是阶段的 `fill`；已补全的留白自己的站属于
+ * 站的 `fill` 回答「这一站属于哪片补全区域」：一般就是阶段的 `fill`；**已补全的留白自己的站**属于
  * 它自己的区域（悬停它亮它自己、它刚补全时它一起落地），所以取它自己的 id，见 {@link stationFillOf}。
  */
 export type TimelineHoleState = "open" | "waiting" | "filled";
@@ -161,8 +161,8 @@ export function withoutHeadedHolePhases(
 }
 
 /**
- * 时间线从哪张图建站：头已代表的留白阶段拿掉（{@link withoutHeadedHolePhases}），父表却从拿掉
- * 之前的图算——被拿掉的留白仍是它体里留白的父，嵌套才不断。
+ * 时间线从哪张图建站：头已代表的留白阶段拿掉（{@link withoutHeadedHolePhases}），父表却从**拿掉
+ * 之前**的图算——被拿掉的留白仍是它体里留白的父，嵌套才不断。
  */
 export function timelineHoleGraph(full: WorkflowCausalityGraphData): {
   graph: WorkflowCausalityGraphData;
@@ -199,7 +199,7 @@ export function holeTable(
   phases: readonly NonNullable<WorkflowCausalityGraphData["phases"]>[number][],
   run: WorkflowRunState | undefined,
   labels: HoleLabels | undefined,
-  /** 从收缩之前的图算出的父表（被拿掉的留白阶段仍然是它体里留白的父）；缺席时就地算。 */
+  /** 从**收缩之前**的图算出的父表（被拿掉的留白阶段仍然是它体里留白的父）；缺席时就地算。 */
   parents: HoleParents = holeParentsOf(graph, phases),
 ): HoleTable {
   const runHoles = new Map((run?.holes ?? []).map((hole) => [hole.siteId, hole]));

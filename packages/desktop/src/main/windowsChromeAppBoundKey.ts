@@ -40,7 +40,7 @@ interface BrowserDataLogger {
   warn: (...args: unknown[]) => void;
 }
 
-type WindowsChromeAppBoundImportErrorCode =
+export type WindowsChromeAppBoundImportErrorCode =
   | "chrome_cookie_elevation_cancelled"
   | "chrome_cookie_helper_verification_failed"
   | "chrome_cookie_app_bound_decryption_failed";
@@ -76,7 +76,6 @@ interface HelperProcessResult {
 interface ReadAppBoundKeyOptions {
   appExecutablePath?: string;
   chromeExecutablePath: string;
-  // 与导出的 WindowsChromeAppBoundKeyReader 入参保持一致：helper --version 的 app/commit 校验允许调用方覆盖。
   expectedAppVersion?: string;
   expectedBuildCommit?: string;
   helperPath?: string;
@@ -140,7 +139,7 @@ async function resolveHelperPath(options: ReadAppBoundKeyOptions): Promise<strin
   return candidates[0]!;
 }
 
-function createSanitizedHelperEnvironment(
+export function createSanitizedHelperEnvironment(
   sourceEnv: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
   const allowed = [

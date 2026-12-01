@@ -13,12 +13,14 @@ export interface ConfirmDialogRequest {
   cancelLabel?: string;
   confirmVariant?: "default" | "destructive";
   showCloseButton?: boolean;
+  /** 需要用户显式确认的告知弹窗：隐藏取消，并忽略遮罩/Escape 关闭。 */
+  requiredAcknowledgement?: boolean;
   showKeyboardHints?: boolean;
   compact?: boolean;
   checkbox?: { label: string; onCheckedChange: (checked: boolean) => void };
 }
 
-type ConfirmDialogChoice = "confirm" | "cancel" | "dismiss";
+export type ConfirmDialogChoice = "confirm" | "cancel" | "dismiss";
 
 interface PendingConfirmDialogRequest extends ConfirmDialogRequest {
   resolve: (choice: ConfirmDialogChoice) => void;

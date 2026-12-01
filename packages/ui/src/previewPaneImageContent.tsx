@@ -1,5 +1,8 @@
 import type { CSSProperties, SyntheticEvent } from "react";
 import { useCallback, useMemo, useRef, useState } from "react";
+import { Copy, Download, Ellipsis, MessageSquarePlus } from "lucide-react";
+import { downloadImagePreview } from "@/components/ai-elements/image-preview-dialog.js";
+import { Button } from "@/components/ui/button.js";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -36,7 +39,7 @@ interface ImageNaturalSize {
 const IMAGE_PREVIEW_CHECKERBOARD_CLASS =
   "[background-color:var(--color-background)] [background-image:linear-gradient(45deg,var(--color-surface)_25%,transparent_25%),linear-gradient(-45deg,var(--color-surface)_25%,transparent_25%),linear-gradient(45deg,transparent_75%,var(--color-surface)_75%),linear-gradient(-45deg,transparent_75%,var(--color-surface)_75%)] [background-position:0_0,0_4px,4px_-4px,-4px_0] [background-size:8px_8px]";
 
-function getImagePreviewPixelRatio(sourceName: string): number {
+export function getImagePreviewPixelRatio(sourceName: string): number {
   const fileName = sourceName.replace(/\\/g, "/").split("/").at(-1) ?? "";
   const match = /@(\d+(?:\.\d+)?)x(?=(?:\.[^./\\]+)?$)/i.exec(fileName);
   const ratio = match ? Number(match[1]) : 1;
@@ -224,7 +227,7 @@ export function ImagePreviewContent({
         height: image.naturalHeight,
       });
     },
-    [fitToContainer, imageSource],
+    [imageSource],
   );
   const imageClassName = fitToContainer
     ? "h-full max-h-full w-full max-w-full object-contain"
@@ -323,11 +326,26 @@ export function ImagePreviewContent({
   );
 }
 
-export function SvgPreviewContent({ title, svgContent }: { title: string; svgContent: string }) {
+export function SvgPreviewContent({
+  title,
+  svgContent,
+  fileReference,
+  sourcePath,
+  loadDownloadSource,
+}: {
+  title: string;
+  svgContent: string;
+  fileReference?: WorkspaceFileDragPayload;
+  sourcePath?: string;
+  loadDownloadSource?: () => Promise<string>;
+}) {
   return (
     <ImagePreviewContent
       fitToContainer
       title={title}
+      fileReference={fileReference}
+      sourcePath={sourcePath}
+      loadDownloadSource={loadDownloadSource}
       imageSource={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgContent)}`}
     />
   );

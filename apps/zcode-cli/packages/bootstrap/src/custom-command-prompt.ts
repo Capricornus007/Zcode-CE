@@ -26,12 +26,6 @@ export async function resolveZCodeCustomCommandPrompt(
   if (!invocation || isReservedZCodeSlashCommandName(invocation.name)) {
     return undefined;
   }
-  // 最小侵入点：这里是 `/name` 变成一条命令查找的唯一入口，也是保留字判定已经落脚的地方。
-  // 放在 load 之前，被门禁挡住的命令连文件都不读；返回 undefined 与「命令不存在」同形，
-  // 上层 input facade 会把原文当普通 prompt 交给模型，不会出现半展开的提示词。
-  if (options.disabledCommandNames?.includes(invocation.name)) {
-    return undefined;
-  }
 
   try {
     const command = await loadZCodeCustomCommand({

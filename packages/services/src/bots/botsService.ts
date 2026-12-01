@@ -1,21 +1,20 @@
-// Modified by ZCode: F8 群会话/话题准备状态机等本地增量（本地修改，合规声明）。
-import { resolveAllowedAttachmentLocalPath } from "./attachmentPathGuard.js";
-import { assertAllowedAttachmentUrl, fetchBotAttachmentFromUrl } from "./attachmentUrlGuard.js";
-import { formatBotTaskFailureMessage } from "./taskFailureMessage.js";
-import { replyToBotChannel } from "./channelReply.js";
+import { replyToBotChannel } from "#src/bots/channelReply.js";
 import {
   BotAdminRequiredError,
   BotReplyError,
   createGroupAdminAttention,
-} from "./groupAdminAttention.js";
-import { createTopicPreparationState } from "./topicPreparationState.js";
-import { createTopicContinuation } from "./topicContinuation.js";
-import { TopicHistoryPermissionError } from "./topicHistory.js";
-import { createTopicHistoryAttachment, botGroupCommandId } from "./topicHistoryAttachment.js";
-import { createGroupDeliveryThrottle } from "./groupDeliveryThrottle.js";
-import { createGroupResultDelivery } from "./groupResultDelivery.js";
-import { createGroupQueueCardSync } from "./groupQueueCard.js";
-import { readAuthorizedTopicResource, authorizeTopicResource } from "./topicResource.js";
+} from "#src/bots/groupAdminAttention.js";
+import { createTopicPreparationState } from "#src/bots/topicPreparationState.js";
+import { createTopicContinuation } from "#src/bots/topicContinuation.js";
+import { TopicHistoryPermissionError } from "#src/bots/topicHistory.js";
+import {
+  createTopicHistoryAttachment,
+  botGroupCommandId,
+} from "#src/bots/topicHistoryAttachment.js";
+import { createGroupDeliveryThrottle } from "#src/bots/groupDeliveryThrottle.js";
+import { createGroupResultDelivery } from "#src/bots/groupResultDelivery.js";
+import { createGroupQueueCardSync } from "#src/bots/groupQueueCard.js";
+import { readAuthorizedTopicResource, authorizeTopicResource } from "#src/bots/topicResource.js";
 import {
   getBotConversationKey,
   getBotStateKey,
@@ -24,10 +23,28 @@ import {
 } from "./groupSessions.js";
 /* eslint-disable max-lines -- Bots 服务仍复用原 RPC 文件名，先把鉴权、命令路由、ZCode Agent 桥接收口集中在同一服务内。 */
 import { Buffer } from "node:buffer";
+// ---- CE 线增量（S1+T4 安全修复回植）：附件入站面的三道防护 ----
+// 路径白名单（localPath 只放行 bot 附件缓存目录）、URL 白名单（公网 http(s)、DNS pin、不跟重定向）。
+import { resolveAllowedAttachmentLocalPath } from "./attachmentPathGuard.js";
+// CE 线增量：task_error 文案出口统一走码→文案映射（稳定码可操作提示，见 taskFailureMessage.ts）。
+import { formatBotTaskFailureMessage } from "./taskFailureMessage.js";
+import { assertAllowedAttachmentUrl, fetchBotAttachmentFromUrl } from "./attachmentUrlGuard.js";
+// 重植（3.15.1 官方整版覆盖冲掉，恢复 origin/main 接线）：附件两个上限常量统一取自
+// 无依赖叶子模块 ./botAttachmentLimits.js（task-111），不在本文件重复定义——官方版本在本文件
+// 留有本地副本，会与根入口 @zcode/services 的导出（packages/server 的 botIngress 据此推导
+// /bot/** 请求体上限，botIngress.test.ts 有耦合断言）形成两处事实源并静默漂移。
+import {
+  BOT_MAX_ATTACHMENTS_PER_MESSAGE,
+  BOT_MAX_ATTACHMENT_SIZE_BYTES,
+} from "./botAttachmentLimits.js";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { IDisposable } from "@zcode/rpc";
+// CE 合并（3.16.1）：BotRemoteWorkspaceService 改派生自上游 runtime 契约，见下方类型块。
+import type { BotRemoteRuntimeService } from "#src/bot-project-runtime/contract.js";
+import type { IProjectService } from "#src/project/index.js";
+import type { IRemoteProjectService } from "#src/remote-projects/contract.js";
 import { completeNewModelSelection } from "@zcode/provider";
 import {
   ALL_BOT_WORKSPACES,
@@ -84,8 +101,8 @@ import {
   type SelectionPrompt,
 } from "@zcode/shared";
 import type { IZCodeTaskService } from "../session/zcodeTaskService.js";
-import { resolveProviderModeIdFromConfigOptions } from "../session/sessionModeOptions.js";
-import { deriveSessionTitle as deriveTaskTitle } from "../session/sessionTitle.js";
+import { resolveProviderModeIdFromConfigOptions } from "#src/session/sessionModeOptions.js";
+import { deriveSessionTitle as deriveTaskTitle } from "#src/session/sessionTitle.js";
 import type { IBroadcastService } from "../broadcast/broadcast.js";
 import type { ICredentialService } from "../credential/credential.js";
 import { getAppConfigDir } from "../paths.js";
@@ -95,7 +112,7 @@ import type {
   ModelSelectionView,
 } from "../model-provider/providerFacadeServices.js";
 import type { ZCodeAgentAppRuntimePreferences } from "../zcode-agent/zcodeAgent.js";
-import { createServiceLogger } from "../logger/serviceLogger.js";
+import { createServiceLogger } from "#src/logger/serviceLogger.js";
 import type {
   BotBindCodeResult,
   BotAutomationRunWatchParams,
@@ -181,10 +198,10 @@ import {
   truncateLiveStatusProgressText,
 } from "./statusFormatting.js";
 import { createTelegramChannelRuntime } from "./telegramChannelRuntime.js";
-import { createBotTaskStreamHub } from "./taskStreamHub.js";
+import { createBotTaskStreamHub } from "#src/bots/taskStreamHub.js";
 import { createWeixinChannelRuntime } from "./weixinChannelRuntime.js";
 import { createFeishuChannelRuntime } from "./feishuChannelRuntime.js";
-import { registerMemoryDiagnosticsProvider } from "../memoryDiagnostics.js";
+import { registerMemoryDiagnosticsProvider } from "#src/memoryDiagnostics.js";
 
 const botsLogger = createServiceLogger("bots");
 
@@ -309,6 +326,12 @@ interface BotsServiceDeps {
   modelSelectionService: Pick<IModelSelectionService, "getView">;
   remoteWorkspaceService?: BotRemoteWorkspaceService;
   repo?: BotsRepo;
+  ownerHostId?: string;
+  // CE 合并（3.16.1）：上游接线注入的 project 绑定出口；CE 版 bots 尚未消费 project 绑定
+  // （上游 3.16.1 的 bot×project 关联是未跟进项，见 upstream-sync 台账），先收下保持
+  // node.ts 装配形状兼容，后续跟进上游功能时启用。
+  projectService?: Pick<IProjectService, "readProjects" | "readTree" | "prepareSession">;
+  remoteProjectService?: Pick<IRemoteProjectService, "readDirectory">;
   // 修复原因：desktop-attached 远端启动阶段不应抢跑 bot 轮询、runtime lock 和模型候选缓存；
   // 这些后台任务属于本地桌面 host，不属于 SSH/Docker 远端首屏连接路径。
   runStartupBackgroundTasks?: boolean;
@@ -319,19 +342,21 @@ interface BotRemoteWorkspaceTarget {
   workspaceIdentity: string;
 }
 
-interface BotRemoteWorkspaceReconnectResult {
-  ok: boolean;
-  message?: string;
-}
+// ---- CE 合并（3.16.1）：接口改由上游 BotRemoteRuntimeService 派生（与上游 botsService 同一
+// 写法）。CE 版原是手写五成员；上游 3.16.1 给接线新增了 resolveWorkspace 通道，手写清单
+// 不再与 node.ts 的 spread 赋值兼容，改为派生以自动跟随 contract 演化。
+type BotRemoteWorkspaceReconnectResult = Awaited<
+  ReturnType<BotRemoteRuntimeService["ensureConnected"]>
+>;
 
-interface BotRemoteWorkspaceService {
-  isConnected(target: BotRemoteWorkspaceTarget): Promise<boolean>;
-  ensureConnected(target: BotRemoteWorkspaceTarget): Promise<BotRemoteWorkspaceReconnectResult>;
-  getZCodeTaskService?(target: BotRemoteWorkspaceTarget): Promise<IZCodeTaskService | null>;
-  getModelSelectionService?(
-    target: BotRemoteWorkspaceTarget,
-  ): Promise<Pick<IModelSelectionService, "getView"> | null>;
-  syncAppRuntimePreferences?(preferences: ZCodeAgentAppRuntimePreferences): Promise<void>;
+interface BotRemoteWorkspaceService
+  extends
+    Pick<BotRemoteRuntimeService, "isConnected" | "ensureConnected">,
+    Partial<Omit<BotRemoteRuntimeService, "isConnected" | "ensureConnected">> {
+  resolveWorkspace?: (target: {
+    workspacePath: string;
+    workspaceIdentity: string;
+  }) => Promise<{ workspacePath: string; workspaceIdentity: string } | null>;
 }
 
 interface PreparedTopicMessage {
@@ -408,6 +433,24 @@ function readNestedString(
 ): string | undefined {
   const nested = value?.[key];
   return typeof nested === "string" && nested.trim().length > 0 ? nested : undefined;
+}
+
+/**
+ * 常量时间字符串比较（webhook 入站凭据）—— CE 线增量（task-97 fail-closed）。
+ *
+ * 为什么需要：普通 `!==` 会随「前多少个字符匹配」提前返回，理论上泄漏 secret 前缀。
+ * 口径照抄本仓库既有先例（cua-broker.ts / node-repl-browser-broker.ts 的
+ * `length !== length || !timingSafeEqual(...)`）。timingSafeEqual 在长度不等时抛错，
+ * 所以长度检查前置；长度不是秘密（由本机配置），与先例保持同一取舍。
+ * 诚实边界：只保证「用了正确的原语」，不能证明端到端无时序侧信道。
+ */
+function isConstantTimeEqual(actual: string | undefined, expected: string): boolean {
+  const actualBytes = Buffer.from(actual ?? "", "utf8");
+  const expectedBytes = Buffer.from(expected, "utf8");
+  if (actualBytes.length !== expectedBytes.length) {
+    return false;
+  }
+  return timingSafeEqual(actualBytes, expectedBytes);
 }
 
 function summarizeCallbackPayload(payload: unknown): string {
@@ -729,8 +772,12 @@ const BOT_FORCED_MODE = "yolo";
 const BOT_TYPING_INTERVAL_MS = 4_000;
 const BOT_TASK_META_RETRY_DELAYS_MS = [80, 160, 320] as const;
 const BOT_WORKSPACE_REFS_CACHE_TTL_MS = 5_000;
-const BOT_MAX_ATTACHMENTS_PER_MESSAGE = 4;
-const BOT_MAX_ATTACHMENT_SIZE_BYTES = 5 * 1024 * 1024;
+// 两个附件上限的定义在无依赖叶子模块 ./botAttachmentLimits.js（task-111）：它们要经
+// browser-safe 的根入口 @zcode/services 导出，而本模块 import 了 ./attachmentUrlGuard.js
+// → undici（Node-only），定义在本文件会让根入口闭包被拉进 undici ⇒ 浏览器产物里
+// process is not defined ⇒ Web 客户端白屏。耦合关系：合法最大 payload =
+// ceil(N × S / 3) × 4（base64 膨胀）+ JSON 外壳，该值与 /bot/** 请求体上限耦合，
+// 改常量必须同步重算上限。详见 .reverse/93-bot-ingress/BOT-INGRESS-SPEC.md §7.1.1。
 const BOT_ATTACHMENT_DOWNLOAD_TIMEOUT_MS = 30_000;
 const REMOTE_RECONNECT_DEDUPE_TTL_MS = 3_000;
 const REMOTE_RECONNECT_DELIVERY_DEDUPE_TTL_MS = 2 * 60_000;
@@ -740,15 +787,6 @@ const BOT_ELICITATION_CUSTOM_OPTION_ID = "__custom__";
 const BOT_ELICITATION_SUBMIT_OPTION_ID = "__submit__";
 const BOT_ELICITATION_SKIP_OPTION_ID = "__skip__";
 const BOT_ELICITATION_FORM_VALUE_PREFIX = "__form__:";
-
-function isConstantTimeEqual(actual: string | undefined, expected: string): boolean {
-  const actualBytes = Buffer.from(actual ?? "", "utf8");
-  const expectedBytes = Buffer.from(expected, "utf8");
-  if (actualBytes.length !== expectedBytes.length) {
-    return false;
-  }
-  return timingSafeEqual(actualBytes, expectedBytes);
-}
 
 export function createBotsService(
   deps: BotsServiceDeps,
@@ -1965,10 +2003,10 @@ export function createBotsService(
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), BOT_ATTACHMENT_DOWNLOAD_TIMEOUT_MS);
     try {
-      // Modified by ZCode: 原实现对入站可控的 downloadUrl 直接 fetch，等于把「任意 URL
-      // 取回内容」暴露给能打到入站面的人（内网探测 / 云元数据 / 回环服务）。
-      // 改为走 attachmentUrlGuard：只允许解析后全部落在公网地址的 http(s) URL，
-      // 且 DNS 结果 pin 到连接阶段、不跟随重定向。
+      // Modified by ZCode: S1 —原实现对入站可控的 downloadUrl 直接 fetch，等于把「任意 URL
+      // 取回内容」暴露给能打到入站面的人（内网探测 / 云元数据 / 回环服务）。改为走
+      // attachmentUrlGuard：只允许解析后全部落在公网地址的 http(s) URL，DNS 结果 pin 到
+      // 连接阶段、不跟随重定向。
       const { bytes } = await fetchBotAttachmentFromUrl(attachment.downloadUrl, {
         signal: controller.signal,
       });
@@ -1996,22 +2034,18 @@ export function createBotsService(
       };
     }
     if (attachment.localPath) {
-      // Modified by ZCode: 原实现对入站 payload 提供的 localPath 直接 readFile，
-      // 没有任何路径校验 —— 能打到入站面的人可读本机任意文件。改为只允许 bot 附件
-      // 缓存目录（见 attachmentPathGuard.ts 的「允许目录定义与依据」），越权抛可操作错误。
+      // Modified by ZCode: T4 —原实现对入站 payload 提供的 localPath 直接 readFile，没有任何
+      // 路径校验 —— 能打到入站面的人可读本机任意文件。改为只允许 bot 附件缓存目录
+      // （见 attachmentPathGuard.ts），越权抛可操作错误。
       const allowedPath = await resolveAllowedAttachmentLocalPath(attachment.localPath);
       return {
         attachment,
         data: await readFile(allowedPath),
       };
     }
-    // 修复原因（S1）：downloadUrl 是入站 payload 里唯一由请求方控制的 URL 字段
-    // （webhook 透传 payload、微信从 download_url 读取）。原实现先调用 provider
-    // 的 downloadAttachment 再回退到通用 guarded 路径，而 provider 各自的下载实现
-    // 没有统一判据——微信渠道曾是裸 fetch，入站 downloadUrl 指向回环 / 内网 /
-    // 云元数据时会被真实请求（SSRF，判别实验已复现）。统一在 provider 路径之前
-    // 校验：任何 provider（含未来新增）的下载都先过同一道判据；通用 URL 路径
-    // 内部的 fetchBotAttachmentFromUrl 仍会再校验一次（幂等，纵深而非冗余）。
+    // Modified by ZCode: S1 —downloadUrl 是入站 payload 里唯一由请求方控制的 URL 字段。
+    // 统一在 provider 路径之前校验：任何 provider（含未来新增）的下载都先过同一道判据；
+    // 通用 URL 路径内部的 fetchBotAttachmentFromUrl 仍会再校验一次（幂等，纵深而非冗余）。
     if (attachment.downloadUrl) {
       await assertAllowedAttachmentUrl(attachment.downloadUrl);
     }
@@ -3850,21 +3884,17 @@ export function createBotsService(
     for (const inbound of parsedInboundMessages) {
       const bot = findBot(config, inbound.botId);
       if (bot?.provider === "webhook") {
-        // Modified by ZCode: 原实现是 `if (bot.webhookSecretRef) { const expected = await load(...);
-        // if (expected && expected !== inboundSecret) { 拒绝 } }` —— 两处条件式叠加造成真实的 fail-open：
-        //   ① `webhookSecretRef` 未配 ⇒ 整段跳过 ⇒ 不校验就放行；
+        // Modified by ZCode: task-97 fail-closed —原实现两处条件式叠加造成真实的 fail-open——
+        //   ① webhookSecretRef 未配 ⇒ 整段跳过 ⇒ 不校验就放行；
         //   ② ref 配了但凭据库读不到（load 返回 null）⇒ `expected &&` 短路 ⇒ 同样放行。
-        // 实测（未修复时）：上述两种情形下，攻击者不带/乱带 secret 都能执行 /help。
-        // 且比较是普通 !==（非常量时间）。现改为 fail-closed + 常量时间：
-        // 「拿不到期望值」与「值不匹配」一律拒绝，不再有「跳过校验」这条路径。
+        // 现改为 fail-closed + 常量时间比较：「拿不到期望值」与「值不匹配」一律拒绝。
         // 这是纵深第二层：路由层（packages/server 的 /bot/** gate）也会独立拦一次。
         const expectedSecret = bot.webhookSecretRef
           ? await deps.credentialService.load(bot.webhookSecretRef)
           : null;
         if (!expectedSecret || !isConstantTimeEqual(inboundSecret, expectedSecret)) {
           replies.push(createOutbound(inbound.actor, msg(locale, "webhookSecretInvalid")));
-          // 凭据失败必须体现为「本次投递未成功」：否则 provider 会把失败当成功提交消费游标，
-          // 与 /api/bots 路由层「业务失败透传 503」是同一条理由（见 BOT-INGRESS-SPEC §7）。
+          // 凭据失败必须体现为「本次投递未成功」：否则 provider 会把失败当成功提交消费游标。
           hadBusinessFailure = true;
           continue;
         }
@@ -3914,16 +3944,14 @@ export function createBotsService(
         );
         continue;
       }
-      // Modified by ZCode: 这里原本打 `text=${inboundMessage.text}`，把用户发来的消息正文
-      // 整条写进 info 级日志。host 的 console 钩子会把 info 落到 ~/.zcode/v2/logs/*.log
-      // （desktop/src/host/index.ts → hostLogRelay → main/logger.ts 的 appendFileSync），
-      // 直接违反根 AGENTS.md「不在日志、示例或提交中写入凭据、真实用户数据和内部服务地址」。
-      // 排障需要的只是「谁、在什么时候、发了多长的消息」，故改为长度与是否含附件，
-      // 不再落正文。displayName 是第三方平台侧的显示名，同样属用户数据，一并去掉。
+      // Modified by ZCode: R8 日志脱敏 —info 级落盘行只记「谁、何时、多长的消息、有无附件」，
+      // 不落正文与 displayName（host 的 console 钩子会把 info 落到 ~/.zcode/v2/logs/*.log）。
+      // messageId 维度的排障信息保留在 debug 级（本行上方 duplicated 分支同源）。
       botsLogger.info(
         undefined,
         `provider callback provider=${provider} bot=${inboundMessage.botId} user=${inboundMessage.actor.providerUserId} textLen=${inboundMessage.text.length} attachments=${inboundMessage.attachments?.length ?? 0}`,
       );
+      // 回调失败和重连也走相同的话题提醒规则，保留 Provider 核验的提及事实。
       inboundMessage = {
         ...inboundMessage,
         actor: { ...inboundMessage.actor, mentionedBot: inboundMessage.mentionedBot === true },
@@ -4652,6 +4680,8 @@ export function createBotsService(
       requestId: pending.requestId,
       action,
       content,
+      // noop（别端已收口）按未提交返回，Bot 回复「已处理」而非谎报已提交。
+      reportNoopAckAsNotSubmitted: true,
     });
     // 修复原因：v4 resolveInteraction 才是业务确认点。若在 ACK 前写 handledAt，
     // 瞬时失败后的同一按钮重试会被误判为已处理，Agent 将永久停在等待用户输入。
@@ -9682,6 +9712,7 @@ export function createBotsService(
               requestId: option.requestId,
               optionId: option.optionId,
               response: option.response,
+              reportNoopAckAsNotSubmitted: true,
             });
             // 修复原因：权限和问答必须以同一个 v4 ACK 为提交点。ACK 失败前不能持久化
             // handledAt，否则 Telegram/文本序号按钮无法重试，runtime 仍会继续等待权限。
@@ -9762,6 +9793,7 @@ export function createBotsService(
               requestId: command.requestId,
               optionId: command.optionId,
               response: pendingOption.response,
+              reportNoopAckAsNotSubmitted: true,
             });
             if (!submitted)
               return [createOutbound(message.actor, msg(auth.locale, "permissionHandled"))];
@@ -9793,6 +9825,7 @@ export function createBotsService(
                 decision: "deny",
                 reason: "Denied by bot command",
               },
+              reportNoopAckAsNotSubmitted: true,
             });
             if (!submitted)
               return [createOutbound(message.actor, msg(auth.locale, "permissionHandled"))];
@@ -9913,12 +9946,8 @@ export function createBotsService(
       inboundProcessingQueuesByContext.clear();
       // Bugfix：host 的异步资源回收会优先调用 disposeAllAndWait。保留统一 Promise，确保并发关闭
       // 只执行一次，并在返回前等三类 Provider runtime 的请求、WebSocket 和跨进程锁全部收口。
-      // 修复 ENOTEMPTY 竞态（task-23 / release 门禁）：disposeAll 是 sync 且派发 detached 的
-      // disposeAllAndWait，调用方不 await 时 readState 的惰性 v3 写入会在 teardown 后落盘。
-      // shutdownPromise 收口前必须排空串行写链（stateWriteTail），保证返回时仓库已无在途写。
       shutdownPromise = Promise.allSettled([
         cancelUploads,
-        stateWriteTail.catch(() => undefined),
         telegramRuntime.dispose(),
         weixinRuntime.dispose(),
         feishuRuntime.dispose(),

@@ -1,17 +1,16 @@
-// Modified by ZCode: F9/F10/F5 接线(embeddedBrowser 权限治理装配、closeToTray 托盘/能力监测/迁移、pluginSandbox host 与 privileged scheme);自上游 zai-org/ZCode aac47556 (Apache-2.0) 行为对齐的 CE 适配。
+import { installRequestSecurityDiagnostics } from "./request-security-edition/index.js";
 /* eslint-disable max-lines */
 import "./desktopEarlyDataBaseDirBootstrap.js";
 import "./desktopEarlyChromiumHardwareAccelerationBootstrap.js";
-import { powerSaveBlocker } from "electron";
-// 副作用 import：appCrashCaptureBootstrap 在模块加载时初始化本地 crashReporter 并注册崩溃事件监听。
-// 遥测移除（P1）前它只被这里以 `import { crashCapturePaths }` 的形式间接加载，唯一的具名消费者
-// 是 registerDesktopStabilityMonitors(logger, crashCapturePaths)。该调用随 ARMS 稳定性上报删除后，
-// 必须显式保留副作用 import —— 否则本地崩溃留档能力会静默消失（模块无人 import 即永不执行）。
-import "./appCrashCaptureBootstrap.js";
+import { powerMonitor, powerSaveBlocker } from "electron";
+import { crashCapturePaths } from "./appCrashCaptureBootstrap.js";
+import { armsInitPromise } from "./appARMSBootstrap.js";
 import {
   onLocalDatabaseStartupReady,
   configureDatabaseStartupQuit,
 } from "./databaseStartupRelay.js";
+import armsRum from "@arms/rum-electron";
+import { createArmsUserIdentitySync } from "./armsUserIdentity.js";
 import { ensureDesktopDeviceMidSync } from "./desktopDeviceMid.js";
 import {
   createDesktopContextPromptRollout,
@@ -38,44 +37,63 @@ import {
   BrowserWindow,
   dialog,
   ipcMain,
+  MessageChannelMain,
   nativeImage,
+  net,
   protocol,
   session,
+  shell,
   webContents,
 } from "electron";
+import { randomUUID } from "node:crypto";
 import type { UtilityProcess as ElectronUtilityProcess } from "electron";
 import { spawn } from "node:child_process";
-import { join } from "node:path";
-import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { homedir, hostname } from "node:os";
 import {
+  createCredentialService,
   createSettingService,
+  createTelemetryCore,
+  createTelemetryMarketingParamsLoader,
+  createTelemetryUserIdLoader,
+  createTelemetryAuthorizationLoader,
   buildRuntimeProcessEnvPatch,
   captureLoginShellEnvSnapshot,
   getConversationWorkspaceDir,
+  getDataBaseDir,
+  getZCodeDataRootDir,
   normalizeRuntimeProcessEnv,
   setDataBaseDir,
+  migrateApplicationStorage,
+  resolveDefaultZCodeAgentCommand,
+  startupStorage,
 } from "@zcode/services/node";
 import {
   desktopMenuMessageIds,
   type Locale,
   type AppSettings,
+  type appSettingsPatchSchema,
   PlatformChannels,
   ZCODE_ENV,
   ZCODE_PRODUCT_FLAVOR,
+  ZCODE_AUTO_UPDATE_ENABLED,
   DEFAULT_ZCODE_ENDPOINT_ORIGIN,
   DEFAULT_LOCALE,
+  TEST_ZCODE_ENDPOINT_ORIGIN,
   ZCODE_VERSION,
   buildZCodeEndpointUrls,
+  resolveWebRemoteControlRelayWsUrl,
   resolveZCodeEndpointOrigin,
+  shouldEnableE2ETestBridge,
   type UpdateStatePayload,
+  type TelemetryEventPayload,
   HostMessageTypes,
+  InternalChannels,
 } from "@zcode/shared";
-import { logger } from "./logger.js";
-import { registerWebServiceIpc } from "./web-service/ipc.js";
-import { createWebServiceConnectionPlane } from "./web-service/remoteControlClient.js";
-import { createWebServiceRuntime } from "./web-service/runtime.js";
+import { logger, webRemoteControlRelayLogger } from "./logger.js";
 import { markMainLaunchAppReady } from "./desktopLaunchMarks.js";
 import { createCuaPipFocusRouter, resolveCuaPipWindowKey } from "./cuaPipFocusRouter.js";
+import { createDesktopTelemetryFetch } from "./desktopTelemetryFetch.js";
 import {
   acknowledgePostUpdateReleaseNotes,
   getAutoUpdaterState,
@@ -90,6 +108,13 @@ import {
 } from "./autoUpdater.js";
 import { BroadcastHub } from "./broadcastHub.js";
 import { TaskRealtimeBus } from "./taskRealtimeBus.js";
+import { createAppLaunchGate } from "./appLaunchGate.js";
+import { createAppLaunchCoordinator } from "./appLaunchCoordinator.js";
+import { createAppTelemetryRuntime } from "./appTelemetryRuntime.js";
+import { createRendererActionTraceBroker } from "./rendererActionTraceBroker.js";
+import { createRendererActionTraceExporter } from "./rendererActionTraceExporter.js";
+import { registerRendererActionTraceIpc } from "./rendererActionTraceIpc.js";
+import { createRendererActionTraceRollout } from "./rendererActionTraceRollout.js";
 import {
   resolveAppShutdownPolicy,
   selectAppShutdownPolicy,
@@ -104,6 +129,11 @@ import {
   type ExplicitStartupWorkspaceRequest,
   resolveExplicitStartupWorkspaceBootstrap,
 } from "./startupWorkspaceDeepLinkGate.js";
+import { createWebRemoteControlManager } from "./webRemoteControlManager.js";
+import { createWebRemoteControlDeviceStorage } from "#src/main/web-remote-relay/index.js";
+import { createWebRemoteControlFeatureGate } from "./webRemoteControlFeatureGate.js";
+import { reconnectWebRemoteControlWorkspaceInRenderer } from "./webRemoteControlRendererReconnect.js";
+import { sendWebRemoteControlStatusChangedToWindow } from "./webRemoteControlStatusEvents.js";
 import { executeDesktopCommand } from "./desktopCommandHandlers.js";
 import { clampDesktopZoomLevel, resolveDesktopZoomLevelFromFactor } from "./desktopZoom.js";
 import {
@@ -123,8 +153,8 @@ import { applyAppIcon, guardWindowNavigation } from "./desktopWindowChrome.js";
 import { resolveWindowsAppUserModelIdForFlavor } from "../../scripts/desktop-product-identity.mjs";
 import type { DesktopWindowSize } from "./desktopWindowSize.js";
 import { maybeWarnArchitectureMismatch } from "./desktopArchitectureGuard.js";
+import { maybeBlockStartupForForceUpdate } from "./forceUpdateGuard.js";
 import { createDesktopTray, updateWindowsDesktopTrayMenu } from "./desktopTray.js";
-// F10(上游 aac47556):Linux 关闭驻留托盘能力探测与合并裁决。
 import {
   createCloseToTrayCapabilityMonitor,
   resolveCloseToTrayBootstrapValue,
@@ -151,7 +181,7 @@ import {
   resolveBundledGlmBinaryPath,
   resolveRemoteAssetDirs,
   resolveZCodeEndpointEnvBaseOrigin,
-  setRemoteAssetCdnBaseUrlSetting,
+  desktopRuntimeEnv,
   runtimeApplicationName,
   runtimeHomePath,
   runtimeSessionDataPath,
@@ -184,11 +214,17 @@ import {
   isWorkspaceOpenUrl,
 } from "./desktopDeepLinkUrl.js";
 import { createRemoteWorkspaceSessionManager } from "./desktopRemoteSessions.js";
+import {
+  reportRemoteConnectionStateChangedToArms,
+  reportRemoteDisconnectToArms,
+  stopRemoteUsageArmsPeriodicSampling,
+} from "./desktopRemoteUsageArmsTelemetry.js";
 import { resolveCanonicalWslTarget } from "./desktopWslTargetResolver.js";
 import {
   listRegisteredHostAgentProcessIds,
   setBrowserUseGuestWebContentsIdsProvider,
 } from "./resourceManagerWindow.js";
+import { createWebRemoteControlSharedHostAttachments } from "./webRemoteControlSharedHostAttachments.js";
 import { createDesktopHelpConfigReader } from "./desktopHelpConfig.js";
 import {
   registerPlatformIpcHandlers,
@@ -201,16 +237,45 @@ import {
   saveCliMcpToUserDirectory,
 } from "./mcpUserDirectory/index.js";
 import { registerRemoteIpcHandlers } from "./desktopMainIpcRemote.js";
+import {
+  configureDesktopStabilityTelemetry,
+  getStabilityLifecycleScene,
+  notifyStabilityAppExit,
+  notifyStabilityLifecycle,
+  reportAgentProcessExitToArms,
+  reportAgentProcessReadyToArms,
+  reportAgentProcessStartToArms,
+  reportAgentProcessSpawnErrorToArms,
+  reportAgentProcessExceptionToArms,
+  registerDesktopStabilityMonitors,
+  registerStabilityMainWindow,
+  scheduleReportPerfAppStartAfterMainViewReady,
+} from "./desktopStabilityTelemetry.js";
+import {
+  configureDesktopResourceTelemetry,
+  registerDesktopResourceTelemetry,
+  resolveResourceUsageScene,
+  stopDesktopResourceTelemetry,
+} from "./desktopResourceTelemetry.js";
 import { registerRendererHeapSampleIpc } from "./processResourceRendererHeapSource.js";
-import { startMainMemoryDiagnosticsLog } from "./mainMemoryDiagnosticsLog.js";
+import {
+  registerDesktopZCodeDataSizeTelemetry,
+  stopDesktopZCodeDataSizeTelemetry,
+} from "./desktopZCodeDataSizeTelemetry.js";
+import { configureDesktopMcpTelemetry, reportMcpTelemetryToArms } from "./desktopMcpTelemetry.js";
+import {
+  configureDesktopNetworkTelemetry,
+  registerDesktopNetworkTelemetry,
+  stopDesktopNetworkTelemetry,
+} from "./desktopNetworkTelemetry.js";
 import { applyDesktopChromiumNetworkPolicies } from "./desktopNetworkPolicy.js";
-// F9(上游 aac47556):内置浏览器权限治理——策略、弹窗桥与站点权限持久化。
 import { applyEmbeddedBrowserPermissionPolicy } from "./embeddedBrowserPermissionPolicy.js";
+import { createEmbeddedBrowserSitePermissionStore } from "./embeddedBrowserSitePermissionStore.js";
 import {
   createEmbeddedBrowserPermissionUiBridge,
   setActiveEmbeddedBrowserPermissionUiBridge,
 } from "./embeddedBrowserPermissionUiBridge.js";
-import { createEmbeddedBrowserSitePermissionStore } from "./embeddedBrowserSitePermissionStore.js";
+import { mapZCodeEnvToArmsRumEnv } from "@zcode/shared";
 import {
   findWindowsProcessesReferencingResourceMarkers,
   probeWindowsPackagedResourceWritable,
@@ -220,13 +285,12 @@ import {
   WINDOWS_UPDATE_LOCK_RELEASE_GRACE_MS,
 } from "./windowsInstallResourceLocks.js";
 import { mainMemoryDiagnosticsRegistry } from "./mainMemoryDiagnostics.js";
-// F5(上游 aac47556):插件 UI 沙箱 host——注册表、协议与 renderer IPC。
 import {
   PLUGIN_SANDBOX_PRIVILEGED_SCHEME,
+  getPluginSandboxHost,
   installPluginSandboxHost,
 } from "./pluginSandbox/index.js";
 
-// registerSchemesAsPrivileged 只能调一次:zcode-sandbox 与 zcode-media 同批注册。
 registerLocalMediaPreviewScheme(protocol, [PLUGIN_SANDBOX_PRIVILEGED_SCHEME]);
 const localMediaPreviewPathRegistry = createLocalMediaPreviewPathRegistry();
 
@@ -277,9 +341,6 @@ let closeToTrayOnWindows = true;
 const closeToTrayCapabilityMonitor = createCloseToTrayCapabilityMonitor({
   platform: process.platform,
 });
-// CR-01:托盘实例创建结果(模块级,关窗分支读取)。DBus 能力探测通过不等于 Electron
-// Tray 创建成功;隐藏窗口前必须确认最终用户入口真实存在,否则隐藏即失联。
-let desktopTrayReady = false;
 // keep-awake：全局开关 keepAwakeWhileRunning。打开后主进程持有
 // powerSaveBlocker("prevent-app-suspension")，阻止系统闲置休眠（防不了合盖/手动睡眠）。
 // 不再绑定闲时任务活跃计数——设置页「常规」与 Automations 入口镜像同一配置。
@@ -622,8 +683,6 @@ const windowsCuaOperationIndicator = createWindowsCuaOperationIndicator({
 
 // 常驻 cron scheduler 进程句柄；app ready 后拉起，退出前销毁。
 let cronScheduler: CronSchedulerHandle | null = null;
-// main 本地内存诊断日志句柄；app ready 后启动，退出前 stop。
-let mainMemoryDiagnosticsLog: { stop(): void } | null = null;
 // host → main 的定时任务派发结果，转交给 scheduler 结算。经模块变量转发以避免 spawn 顺序耦合。
 function forwardCronRunResult(
   result: Parameters<CronSchedulerHandle["handleCronRunResult"]>[0],
@@ -651,6 +710,9 @@ const disposingHostProcessTimers = new WeakMap<
   ElectronUtilityProcess,
   ReturnType<typeof setTimeout>
 >();
+const webRemoteControlManagerRef = {
+  current: null as ReturnType<typeof createWebRemoteControlManager> | null,
+};
 let updateStatusWindow: BrowserWindow | null = null;
 const UPDATE_STATUS_WINDOW_WIDTH = 512;
 const UPDATE_STATUS_WINDOW_COMPACT_HEIGHT = 205;
@@ -658,6 +720,10 @@ const UPDATE_STATUS_WINDOW_PROGRESS_HEIGHT = 224;
 const UPDATE_STATUS_WINDOW_READY_HEIGHT = UPDATE_STATUS_WINDOW_PROGRESS_HEIGHT - 54;
 const UPDATE_STATUS_WINDOW_TRAFFIC_LIGHT_POSITION = { x: 10, y: 10 } as const;
 const mainSettingService = createSettingService();
+const webRemoteControlCredentialService = createCredentialService();
+const appLaunchGate = createAppLaunchGate();
+const appLaunchCoordinator = createAppLaunchCoordinator(appLaunchGate);
+const appTelemetryCredentialService = createCredentialService();
 async function resolveCurrentZCodeEndpointOrigin() {
   return resolveZCodeEndpointOrigin({
     env: ZCODE_ENV,
@@ -711,17 +777,54 @@ function awaitFirstHostSpawnDecision(): Promise<void> {
   })();
   return firstHostSpawnDecisionPromise;
 }
-// 遥测移除（P1）：这里原有 appTelemetryCore（createTelemetryCore + 三个 Loader + OTLP fetch）、
-// appTelemetryRuntime（启动门 / renderer 上下文 / interactive 状态）、reportRemoteUsageEventForRenderer
-// 与 syncAppTelemetryInteractiveState。整套业务事件上报链路已删除，不再需要 credential service。
+const appTelemetryCore = createTelemetryCore({
+  loadUserId: createTelemetryUserIdLoader(appTelemetryCredentialService),
+  loadAuthorization: createTelemetryAuthorizationLoader(appTelemetryCredentialService),
+  loadMarketingParams: createTelemetryMarketingParamsLoader(appTelemetryCredentialService),
+  resolveZCodeEndpointOrigin: resolveCurrentZCodeEndpointOrigin,
+  fetchImpl: createDesktopTelemetryFetch({
+    fetch: (input, init) => net.fetch(input instanceof URL ? input.toString() : input, init),
+  }),
+});
+const appTelemetryRuntime = createAppTelemetryRuntime({
+  telemetryCore: appTelemetryCore,
+  appLaunchCoordinator,
+});
+
+function reportRemoteUsageEventForRenderer(rendererId: number, event: TelemetryEventPayload): void {
+  const context =
+    appTelemetryRuntime.getRendererContext(rendererId) ??
+    appTelemetryRuntime.getLatestRendererContext();
+  if (!context) {
+    logger.warn("[remote-usage-telemetry] renderer context unavailable", {
+      elementName: event.elementName,
+      rendererId,
+    });
+    return;
+  }
+  // 最终失败由 TelemetryCore 统一记录一条脱敏告警；这里仅隔离远程连接主链路。
+  void appTelemetryCore.reportEvent({ context, ...event }).catch(() => {});
+}
+
+function syncAppTelemetryInteractiveState(): void {
+  appTelemetryRuntime.setInteractive(
+    getApplicationWindowsExcludingCuaIndicator().some(
+      (win) => !win.isDestroyed() && win.isVisible() && win.isFocused(),
+    ),
+  );
+  // 登出/切号发生在 host 子进程，主进程无即时信号；窗口聚焦时兜底刷新 ARMS user.name
+  void armsUserIdentitySync.refresh();
+}
 
 app.on("browser-window-focus", (_event, win) => {
+  syncAppTelemetryInteractiveState();
   rebuildMenu();
   // 设置/更新等无 Host 的 ZCode 窗口也算前台：router 会先把旧 workspace Host 清成 null，
   // 再把无 Host 的新窗口事实静默丢弃，避免旧会话 PiP 继续显示。
   cuaPipFocusRouter.focusWindow(resolveCuaPipWindowKey(win));
 });
 app.on("browser-window-blur", (_event, win) => {
+  syncAppTelemetryInteractiveState();
   cuaPipFocusRouter.blurWindow(resolveCuaPipWindowKey(win));
 });
 app.on("browser-window-created", (_event, win) => {
@@ -735,15 +838,27 @@ const remoteSessionManager = createRemoteWorkspaceSessionManager({
   resolveRemoteAssetDirs: () =>
     resolveRemoteAssetDirs({ locale: currentApplicationLocale }, hostProcessLocalEnv),
   resolveWslTarget: resolveCanonicalWslTarget,
-  // 遥测移除（P1）：这里原有 reportRemoteConnectionStateChanged / reportRemoteDisconnect
-  // 两个 ARMS 远程连接指标回调，随 desktopRemoteUsageArmsTelemetry 删除。
+  reportRemoteConnectionStateChanged: reportRemoteConnectionStateChangedToArms,
+  reportRemoteDisconnect: reportRemoteDisconnectToArms,
+  webRemoteControlManagerRef,
 });
 
+// 复用既有只读账号入口；HTTP 由 main 的 Node fetch 执行，不触发 host OAuth 登出。
+const loadRemoteControlUserId = createTelemetryUserIdLoader(webRemoteControlCredentialService);
+const loadRemoteControlAuthorization = createTelemetryAuthorizationLoader(
+  webRemoteControlCredentialService,
+);
+const webRemoteControlSharedHostAttachments = createWebRemoteControlSharedHostAttachments({
+  windowHostProcessMap,
+  attachRemoteWorkspaceSessionHost: remoteSessionManager.attachRemoteWorkspaceSessionHost,
+  logger,
+});
 const deviceMid = ensureDesktopDeviceMidSync();
 // 帮助配置是公开读取，不能复用下面附带账号鉴权的灰度响应缓存。
 const readHelpConfig = createDesktopHelpConfigReader({
   appVersion: ZCODE_VERSION || app.getVersion(),
   deviceMid,
+  getClientLanguage: () => currentApplicationLocale,
   resolveEndpointOrigin: resolveCurrentZCodeEndpointOrigin,
 });
 // 同一个 /api/v1/client/configs fetcher 供两个灰度 rollout 共用（请求参数与鉴权完全一致，
@@ -751,16 +866,36 @@ const readHelpConfig = createDesktopHelpConfigReader({
 const electronClientConfigsFetcher = createElectronDesktopContextPromptConfigFetcher({
   appVersion: ZCODE_VERSION || app.getVersion(),
   deviceMid,
+  getClientLanguage: () => currentApplicationLocale,
   resolveEndpointOrigin: resolveCurrentZCodeEndpointOrigin,
 });
 desktopContextPromptRollout = createDesktopContextPromptRollout({
   fetchConfig: electronClientConfigsFetcher,
   logger,
 });
-// 遥测移除（P1）：这里原有 rendererActionTraceRollout / rendererActionTraceBroker
-// （renderer 用户操作 trace 的灰度、采集与导出）、rendererActionTraceIpc 与 armsUserIdentitySync
-// （ARMS user.name 刷新）。本地 TTFT 的 OTLP 出口（localTtftExporter）与 ReportLocalTtftBatch IPC
-// 在此之前已移除；协议字段 envelope.ttft 仍在（见 shared/zcode-protocol-v4），UI 侧 observer 已 no-op。
+const rendererActionTraceRollout = createRendererActionTraceRollout({
+  fetchConfig: electronClientConfigsFetcher,
+  logger,
+});
+const rendererActionTraceBroker = createRendererActionTraceBroker({
+  exporter: createRendererActionTraceExporter({
+    ...hostProcessLocalEnv,
+    ...process.env,
+  }),
+  logger,
+});
+let disposeRendererActionTraceIpc: (() => void) | undefined;
+const armsUserIdentitySync = createArmsUserIdentitySync({
+  deviceMid,
+  setUser: (user) => armsRum.setConfig("user", user),
+});
+const webRemoteControlAppVersion = ZCODE_VERSION || app.getVersion();
+const defaultZCodeEndpointUrls = buildZCodeEndpointUrls(DEFAULT_ZCODE_ENDPOINT_ORIGIN, {
+  appVersion: webRemoteControlAppVersion,
+});
+const webRemoteControlRelayWsEnvOverride =
+  process.env["ZCODE_WEB_REMOTE_CONTROL_RELAY_WS_URL"]?.trim();
+const webRemoteControlUrlEnvOverride = process.env["ZCODE_WEB_REMOTE_CONTROL_URL"]?.trim();
 
 function extractOpenWorkspacePathFromDeepLinkUrl(url: string): string | null {
   try {
@@ -783,6 +918,116 @@ let startupOpenWorkspaceRequest: ExplicitStartupWorkspaceRequest | null =
     : startupDeepLinkWorkspacePath
       ? { path: startupDeepLinkWorkspacePath, source: "deep-link" }
       : null;
+
+const webRemoteControlManager = createWebRemoteControlManager({
+  getEndpointUrls: async () => {
+    const derived = buildZCodeEndpointUrls(await resolveCurrentZCodeEndpointOrigin(), {
+      appVersion: webRemoteControlAppVersion,
+    });
+    return {
+      ...derived,
+      relayWsUrl: resolveWebRemoteControlRelayWsUrl({
+        endpointOrigin: derived.origin,
+        overrideUrl: webRemoteControlRelayWsEnvOverride,
+      }),
+      remoteUrl: webRemoteControlUrlEnvOverride || derived.remoteUrl,
+    };
+  },
+  relayWsUrl: resolveWebRemoteControlRelayWsUrl({
+    endpointOrigin: DEFAULT_ZCODE_ENDPOINT_ORIGIN,
+    overrideUrl: webRemoteControlRelayWsEnvOverride,
+  }),
+  mobileRemoteControlUrl: webRemoteControlUrlEnvOverride || defaultZCodeEndpointUrls.remoteUrl,
+  deviceMid,
+  deviceName: hostname(),
+  appVersion: webRemoteControlAppVersion,
+  getLogin: async () => {
+    const userId = await loadRemoteControlUserId();
+    const authorization = await loadRemoteControlAuthorization(userId);
+    return authorization ? { userId, jwt: authorization.slice("Bearer ".length) } : undefined;
+  },
+  deviceStorage: createWebRemoteControlDeviceStorage({
+    deleteLegacyCredential: () =>
+      webRemoteControlCredentialService.delete("web-remote-control:external-relay:pass_hash"),
+    loadSettings: () => mainSettingService.get(),
+    patchSettings: (patch) => mainSettingService.update(patch),
+  }),
+  startupRestoreStorageProvider: {
+    load: async () => (await mainSettingService.get()).webRemoteControlLastEnabledContext,
+    save: async (context) => {
+      await mainSettingService.update({
+        webRemoteControlLastEnabledContext: {
+          workspacePath: context.workspacePath,
+          workspaceIdentity: context.workspaceIdentity,
+          initialTaskId: context.initialTaskId,
+        },
+      });
+    },
+    clear: async () => {
+      await mainSettingService.update({
+        webRemoteControlLastEnabledContext: undefined,
+      });
+    },
+  },
+  featureGate: createWebRemoteControlFeatureGate(),
+  logger,
+  relayMessageLogger: webRemoteControlRelayLogger,
+  platformHandlers: {
+    isDockerAvailable: () => isDockerDaemonAvailable(),
+    listWSLDistros: () => listAvailableWSLDistros(),
+    listDockerContainers: () => listAvailableDockerContainers(),
+    listSSHConfigAliases: () => listSSHConfigAliases(),
+    createTempTextAttachment: (payload) => createTempTextAttachment(payload),
+    loadMcpFromUserDirectory: (payload) => loadCliMcpFromUserDirectory(payload),
+    saveMcpToUserDirectory: async (payload) => {
+      try {
+        await saveCliMcpToUserDirectory(payload);
+        return { success: true };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        logger.warn("[web-remote-control] MCP save failed", message);
+        return { success: false, error: message };
+      }
+    },
+    migrateLegacyCommonMcp: (payload) => migrateLegacyCommonMcp(payload),
+  },
+  reconnectWorkspace: reconnectWebRemoteControlWorkspaceInRenderer,
+  prepareProjectWorkspace: async (windowId, project, requestId) => {
+    const win = BrowserWindow.fromId(windowId);
+    if (!win || win.isDestroyed()) throw new Error("项目导航窗口已关闭");
+    return remoteSessionManager.prepareProjectWorkspace(win, project, requestId);
+  },
+  cancelProjectPreparation: (windowId, requestId) => {
+    const win = BrowserWindow.fromId(windowId);
+    if (win && !win.isDestroyed())
+      remoteSessionManager.cancelPendingRemoteWorkspaceSessionsForWindow(
+        win.webContents.id,
+        "mobile-navigation-superseded",
+        requestId,
+      );
+  },
+  reportRendererTelemetryEvent: (event) => {
+    void appTelemetryCore.reportEvent(event).catch(() => {});
+  },
+  reportRemoteUsageEvent: (windowId, event) => {
+    const win = BrowserWindow.fromId(windowId);
+    if (!win || win.webContents.isDestroyed()) {
+      return;
+    }
+    reportRemoteUsageEventForRenderer(win.webContents.id, event);
+  },
+  onStatusChanged: (windowId, status) => {
+    sendWebRemoteControlStatusChangedToWindow(BrowserWindow.fromId(windowId), status);
+  },
+  attachWorkspaceHost: webRemoteControlSharedHostAttachments.attachWorkspaceHost,
+  setTerminalOwner: webRemoteControlSharedHostAttachments.setTerminalOwner,
+  releaseWorkspaceHostAttachment: webRemoteControlSharedHostAttachments.releaseAttachment,
+  disposeWorkspaceHostAttachmentsForWindow: (windowId) =>
+    webRemoteControlSharedHostAttachments.disposeWindow(windowId),
+  disposeWorkspaceHostAttachmentsForRemoteSession: (remoteSessionId) =>
+    webRemoteControlSharedHostAttachments.disposeRemoteSession(remoteSessionId),
+});
+webRemoteControlManagerRef.current = webRemoteControlManager;
 
 let forceUpdateMainWindowCreationBlocked = false;
 
@@ -871,14 +1116,8 @@ function syncCloseToTrayOnWindows(value: unknown) {
   logger.info(`[settings] closeToTrayOnWindows=${value}`);
 }
 
-function syncImmediateAppSettings(patch: AppSettingsSyncPatch) {
+function syncImmediateAppSettings(patch: ReturnType<typeof appSettingsPatchSchema.parse>) {
   syncCloseToTrayOnWindows(patch.closeToTrayOnWindows);
-
-  if (patch.remoteAssetCdnBaseUrl !== undefined) {
-    // 设置页改自定义远程资产 CDN 基址：只刷新进程内缓存，**新建**的远程连接才会用到新值。
-    // 已建立的远程会话沿用旧基址（下载地址在连接时已确定），设置项文案已如实标注这一点。
-    setRemoteAssetCdnBaseUrlSetting(patch.remoteAssetCdnBaseUrl);
-  }
 
   if (typeof patch.keepAwakeWhileRunning === "boolean") {
     keepAwakeWhileRunning = patch.keepAwakeWhileRunning;
@@ -951,11 +1190,19 @@ async function prepareAppQuit(reason: string, kind: AppShutdownKind = "normal"):
   markForceQuit(reason);
   windowsCuaOperationIndicator.dispose();
   browserScreenshotSurfaceCoordinator.dispose();
-  // 遥测移除（P1）：这里原有资源 / 数据体积 / 网络 / 远程用量四个 stop*、renderer action trace
-  // IPC 注销与 notifyStabilityAppExit（perf_app_exit）。ARMS 上报链路整体删除后，退出路径
-  // 只剩本地内存诊断日志需要收口——它不再需要「排空未满窗口」语义。
-  mainMemoryDiagnosticsLog?.stop();
-  mainMemoryDiagnosticsLog = null;
+  // Bug 根因：资源样本改为 5 分钟窗口后，退出仍直接 stop 会清空未满窗口的数据。
+  // 退出时只排空已存在的角色 / Agent 内存窗口，不启动新采样、目录扫描或外部探针。
+  stopDesktopResourceTelemetry({ flushPendingWindows: true });
+  stopDesktopZCodeDataSizeTelemetry();
+  stopDesktopNetworkTelemetry();
+  stopRemoteUsageArmsPeriodicSampling();
+  disposeRendererActionTraceIpc?.();
+  disposeRendererActionTraceIpc = undefined;
+  notifyStabilityAppExit(
+    getStabilityLifecycleScene() === "update_install" ? "update_install" : "app_quit",
+    logger,
+    { exitCode: 0, exitKind: "normal" },
+  );
 
   const cronSchedulerToDispose = cronScheduler;
   cronScheduler = null;
@@ -970,9 +1217,12 @@ async function prepareAppQuit(reason: string, kind: AppShutdownKind = "normal"):
   appQuitPreparationInFlight = Promise.all([
     // 退出屏障结束后再启动窗口尺寸写入，可能在 app.exit 前留下 setting.json.lock。
     // 尺寸已在 resize 防抖或最大化状态变化时保存，退出屏障不再创建新的尺寸写入。
-    // 遥测移除（P1）：这里原有 appTelemetryCore.flushPendingReports（等待在途 /event/report，
-    // 最多 2 秒）与 rendererActionTraceBroker.shutdown()。两者随上报链路删除，
-    // 退出屏障不再为遥测预留预算。
+    // 修复原因：Main 过去不会等待仍在发送的 /event/report，正常退出也会直接丢事件。
+    // 与其它 owner 并行进入既有屏障，最多等待 2 秒，避免 telemetry 串行放大退出预算。
+    appTelemetryCore.flushPendingReports({ timeoutMs: 2_000 }),
+    rendererActionTraceBroker.shutdown().catch((error) => {
+      logger.warn(`[app-quit] renderer action trace shutdown failed (${reason}):`, error);
+    }),
     // 旧流程先等待 Cron 的 1.5s deadline，再启动 Host timer，导致声明的
     // 4.5s/9s 退出总预算被串行放大。两类 owner 无关闭依赖，统一并行进入同一屏障。
     (async () => {
@@ -1302,11 +1552,17 @@ async function resolveZCodeEndpointSelection(): Promise<"production" | "test" | 
   if (origin === DEFAULT_ZCODE_ENDPOINT_ORIGIN) {
     return "production";
   }
+  if (origin === TEST_ZCODE_ENDPOINT_ORIGIN) {
+    return "test";
+  }
   return "custom";
 }
 
 async function handleZCodeEndpointChanged() {
   rebuildMenu();
+  for (const win of getApplicationWindowsExcludingCuaIndicator()) {
+    await webRemoteControlManagerRef.current?.suspend(win.id, "endpoint-changed");
+  }
 }
 
 /** 快捷键设置页录制态（renderer 经 SetShortcutRecordingActive 同步）；true 时菜单摘除可配置 accelerator。 */
@@ -1633,9 +1889,7 @@ function createWindowInstance(startupBootstrap: StartupWindowBootstrap = {}) {
         label,
         {
           ...initMessage,
-          zcodeBuiltinProviderConfigFilePath: resolveZCodeBuiltinProviderConfigFilePath({
-            env: { ...hostProcessLocalEnv, ...process.env },
-          }),
+          zcodeBuiltinProviderConfigFilePath: resolveZCodeBuiltinProviderConfigFilePath(),
         },
         {
           hostProcessLocalEnv,
@@ -1649,15 +1903,31 @@ function createWindowInstance(startupBootstrap: StartupWindowBootstrap = {}) {
             windowsCuaOperationIndicator.handleState(source, event),
           onCuaOperationStateSourceExited: (source) =>
             windowsCuaOperationIndicator.clearSource(source),
-          // 遥测移除（P1）：这里原有 5 个 onAgentProcess* 回调（Agent 进程生命周期 → ARMS
-          // perf_* 事件）、onMcpTelemetry 与 onSessionCreateTelemetry。只删遥测回调，
-          // Host 进程生命周期管理的其它选项全部保留。
+          onAgentProcessExited: (event) => reportAgentProcessExitToArms(event, logger),
+          onAgentProcessError: (event) => reportAgentProcessSpawnErrorToArms(event, logger),
+          onAgentProcessException: (event) => reportAgentProcessExceptionToArms(event, logger),
+          onAgentProcessReady: (event) => reportAgentProcessReadyToArms(event, logger),
+          onAgentProcessSpawned: (event) => reportAgentProcessStartToArms(event, logger),
+          onMcpTelemetry: (message) =>
+            reportMcpTelemetryToArms(message.event, message.runtimeSurface),
+          onPluginTelemetry: (message) => {
+            void appTelemetryCore.reportEvent(message.event).catch(() => {});
+          },
+          onSessionCreateTelemetry: (message) => {
+            void appTelemetryCore.reportEvent(message.event).catch(() => {});
+          },
           onCronRunResult: forwardCronRunResult,
           onOffPeakRunResult: forwardOffPeakRunResult,
           onCronSchedulerWakeRequested: wakeCronScheduler,
           onOffPeakSchedulerWakeRequested: wakeOffPeakScheduler,
           authorizeLocalMediaPreviewPath: localMediaPreviewPathRegistry.authorize,
-          // browser-use：main 用 WebContentsView+CDP 执行命令。
+          registerPluginSandbox: (input) => {
+            const host = getPluginSandboxHost();
+            if (!host) throw new Error("Plugin UI sandbox host is not installed.");
+            const { requestId: _requestId, ...registerInput } = input;
+            return host.registerFromHost(registerInput);
+          },
+          // browser-use：main 用 WebContentsView+CDP 执行命令（替换 T4 占位）。
           handleBrowserExecuteRequest: ({ win: browserWin, ...request }) =>
             runBrowserCommandOnView({ win: browserWin, ...request }),
         },
@@ -1683,6 +1953,7 @@ function createWindowInstance(startupBootstrap: StartupWindowBootstrap = {}) {
     syncAutoUpdaterStateToWindow,
     syncReadyUpdateToWindow,
     syncPostUpdateReleaseNotesToWindow,
+    webRemoteControlManager,
     disposeRemoteWorkspaceSessionsForWindow:
       remoteSessionManager.disposeRemoteWorkspaceSessionsForWindow,
     reattachRemoteWorkspaceSessionsForWindow:
@@ -1698,13 +1969,12 @@ function createWindowInstance(startupBootstrap: StartupWindowBootstrap = {}) {
     // 已恢复 workspace 建立后台索引。始终注入 canonical fallback，才能覆盖非 active 历史目录已删除的情况。
     agentSpawnFallbackCwd: getConversationWorkspaceDir(),
     deviceMid,
+    remoteAssets: resolveRemoteAssetDirs({ locale: currentApplicationLocale }, hostProcessLocalEnv),
     runtimeProcessEnvPatchPromise: runtimeProcessEnvPreparation.patchPromise,
     runtimeProcessEnvFallbackPatch: runtimeProcessEnvPreparation.fallbackPatch,
     initialDesktopZoomLevel: currentDesktopZoomLevel,
     initialWindowSize: currentDesktopWindowSize,
     currentApplicationLocale: () => currentApplicationLocale,
-    // 下游契约（desktopWindowChrome）用 undefined 表示“没有 owner”，manager 侧惯用 null；
-    // 用 ?? undefined 收口，消费点只做真值判断。
     resolveBrowserViewOwner: (webContentsId) =>
       browserGuestManager.getTabOwnerByWebContentsId(webContentsId) ?? undefined,
     persistWindowSize: async (state) => {
@@ -1712,8 +1982,7 @@ function createWindowInstance(startupBootstrap: StartupWindowBootstrap = {}) {
       await mainSettingService.update({ desktopWindowSize: state });
     },
   });
-  // 遥测移除（P1）：这里原有 registerStabilityMainWindow(win) —— 只为 ARMS 稳定性事件
-  // 区分 main / process_monitor / other 窗口场景，已随 desktopStabilityTelemetry 删除。
+  registerStabilityMainWindow(win);
   return win;
 }
 
@@ -1782,32 +2051,30 @@ app.on("second-instance", (_event, argv, _workingDirectory, additionalData) => {
 
 app.whenReady().then(async () => {
   markMainLaunchAppReady();
+  installRequestSecurityDiagnostics(session.defaultSession.webRequest, logger);
   installLocalMediaPreviewProtocol(session.defaultSession.protocol, {
     isPathAuthorized: localMediaPreviewPathRegistry.isAuthorized,
   });
-  // Electron 的 net.request 只能在 app ready 后使用；灰度请求仍是旁路预热，不阻塞首个 Host。
-  void desktopContextPromptRollout?.refresh();
-  installBrowserRestoreBootstrapProtocol(
-    session.fromPartition(EMBEDDED_BROWSER_PARTITION).protocol,
-  );
-  // F5(上游 aac47556):插件 UI 沙箱——注册表 + renderer 可调 IPC;scheme 的 privileged 注册
-  // 已随 zcode-media 在 ready 前完成。aliasDir 为运行时资源目录(与 renderer 同级的 plugin-sandbox)。
+  // 插件 UI 沙箱：注册表 + renderer 可调 IPC；scheme 的 privileged 注册已随 zcode-media 在 ready 前完成。
   installPluginSandboxHost({
     preloadPath: join(import.meta.dirname, "../preload/pluginSandbox.cjs"),
     rendererDir: join(import.meta.dirname, "../renderer"),
     aliasDir: join(import.meta.dirname, "../plugin-sandbox"),
-    // 开发模式 out/renderer 没有 shell 产物,从 renderer dev server 代理(同 cua-permission-panel 的做法)。
+    // 开发模式 out/renderer 没有 shell 产物，从 renderer dev server 代理（同 cua-permission-panel 的做法）。
     ...(!app.isPackaged && process.env["ELECTRON_RENDERER_URL"]
       ? { devServerUrl: process.env["ELECTRON_RENDERER_URL"] }
       : {}),
-    logger,
-    // e2e L05(配额):只在 e2e run 里允许缩小注册表容量。
+    logger: console,
+    // e2e L05（配额）：只在 e2e run 里允许缩小注册表容量。
     ...(process.env.ZCODE_E2E_RUN_ID?.trim() &&
     Number.isInteger(Number(process.env.ZCODE_E2E_PLUGIN_SANDBOX_MAX_ENTRIES)) &&
     Number(process.env.ZCODE_E2E_PLUGIN_SANDBOX_MAX_ENTRIES) > 0
       ? { registryMaxEntries: Number(process.env.ZCODE_E2E_PLUGIN_SANDBOX_MAX_ENTRIES) }
       : {}),
   });
+  installBrowserRestoreBootstrapProtocol(
+    session.fromPartition(EMBEDDED_BROWSER_PARTITION).protocol,
+  );
   // Bootstrap: 从设置文件读取自定义数据目录，在所有 host 进程启动前生效
   let loadedBootstrapLocale = false;
   let bootstrapSettings: AppSettings | undefined;
@@ -1836,17 +2103,17 @@ app.whenReady().then(async () => {
       stored: bootstrapSettings.closeToTrayOnWindows,
       linuxMigrationInitialized: bootstrapSettings.closeToTrayLinuxMigrationInitialized,
     });
-    // CR-02:必须 await 持久化完成再继续启动,renderer 设置页才不会读到文件旧值。
-    // 写失败时不阻断启动,但内存值回退为文件当前值(resolveCloseToTrayRuntimeValue):
-    // 持久层不可写时维持「文件是唯一可信来源」,避免 main 按 false、设置页显示 true
-    // 的双数据源;迁移在下次启动重试,失败期间保持迁移未完成的旧行为。
+    // CR-02：必须 await 持久化完成再继续启动，renderer 设置页才不会读到文件旧值。
+    // 写失败时不阻断启动，但内存值回退为文件当前值（resolveCloseToTrayRuntimeValue）：
+    // 持久层不可写时维持"文件是唯一可信来源"，避免 main 按 false、设置页显示 true 的
+    // 双数据源；迁移在下次启动重试，失败期间保持迁移未完成的旧行为。
     let closeToTrayMigrationPersisted = true;
     if (closeToTrayBootstrap.needsLinuxMigration) {
       try {
         await mainSettingService.update({
           closeToTrayOnWindows: false,
           closeToTrayLinuxMigrationInitialized: true,
-        } as never);
+        });
       } catch (error) {
         closeToTrayMigrationPersisted = false;
         logger.warn("[settings] failed to persist linux close-to-tray default migration", error);
@@ -1858,6 +2125,10 @@ app.whenReady().then(async () => {
       linuxMigrationInitialized: bootstrapSettings.closeToTrayLinuxMigrationInitialized,
       migrationPersisted: closeToTrayMigrationPersisted,
     });
+    keepAwakeWhileRunning = bootstrapSettings.keepAwakeWhileRunning ?? false;
+    currentDesktopZoomLevel = clampDesktopZoomLevel(bootstrapSettings.desktopZoomLevel ?? 0);
+    currentDesktopWindowSize = bootstrapSettings.desktopWindowSize;
+    // 全局 keep-awake：启动时若设置已开，立刻持有 powerSaveBlocker，不必等设置变更事件。
     reconcileKeepAwakeBlocker();
   } catch {
     // 读取失败不影响启动，使用默认 homedir
@@ -1894,6 +2165,10 @@ app.whenReady().then(async () => {
   if (!loadedBootstrapLocale) {
     currentApplicationLocale = resolveSystemApplicationLocale();
   }
+  // Electron 的 net.request 只能在 app ready 后使用；灰度请求仍是旁路预热，不阻塞首个 Host。
+  // 预热曾在读取持久化语言之前启动，X-Client-Language 会带默认语言并进入 1 小时缓存；
+  // 必须在 currentApplicationLocale 确定之后再启动。
+  void desktopContextPromptRollout?.refresh();
   installFinderOpenFolderWorkflow({
     platform: process.platform,
     locale: currentApplicationLocale,
@@ -1914,8 +2189,8 @@ app.whenReady().then(async () => {
     logger.warn("[desktop-network] Chromium network policy bootstrap failed:", error);
   }
 
-  // F9(上游 aac47556):内置浏览器 partition 的权限闸门——必须在任何 guest attach 前完成注册。
-  // 弹窗桥把策略决策点接到主窗口 UI;store 落盘「访问此网站时允许/阻止」的站点同意记录。
+  // 内置浏览器权限闸门（CNVD 未授权访问修复）：必须在任何 guest attach 前完成注册。
+  // 弹窗桥把策略决策点接到主窗口 UI；store 落盘「访问此网站时允许/阻止」的站点同意记录。
   const embeddedBrowserPermissionUiBridge = createEmbeddedBrowserPermissionUiBridge({ logger });
   embeddedBrowserPermissionUiBridge.registerResolveListener();
   setActiveEmbeddedBrowserPermissionUiBridge(embeddedBrowserPermissionUiBridge);
@@ -1938,12 +2213,12 @@ app.whenReady().then(async () => {
 
   // 启动自动更新检查（后台执行，不阻塞主界面）
   // Preview 身份无论连接哪个后端都不自动更新：stable feed 上只分发正式 ZCode 安装包，
-  // 不向 Preview 渠道提供更新。
+  // 不向 Preview 渠道提供更新。构建期未启用自动更新时同样不更新
+  // （见 docs/desktop/build-time-optional-capabilities.md）。
   void initAutoUpdater({
-    enabled: ZCODE_PRODUCT_FLAVOR === "production",
+    enabled: ZCODE_PRODUCT_FLAVOR === "production" && ZCODE_AUTO_UPDATE_ENABLED,
     onBeforeQuitAndInstall: async () => {
-      // 遥测移除（P1）：这里原有 notifyStabilityLifecycle("update_install")，
-      // 它只影响 ARMS perf_app_exit 的 scene 字段；退出流程本身不依赖它。
+      notifyStabilityLifecycle("update_install");
       await prepareAppQuit("auto-update quitAndInstall", "update-install");
       if (process.platform === "win32") {
         await prepareWindowsProcessesForUpdateInstall();
@@ -1972,10 +2247,6 @@ app.whenReady().then(async () => {
       ),
     () => showCurrentWindowFromDock(primaryWindowCoordinator),
   );
-  // F10(上游 aac47556):托盘平台由 createDesktopTray 内部按 platform 分发。
-  // CR-01:托盘实例创建结果(模块级 desktopTrayReady)必须成为关窗可隐藏能力的一部分——
-  // DBus watcher 只能证明桌面可能有 host,new Tray() 仍可能因图标缺失/会话未就绪抛错;
-  // 此时隐藏窗口会让用户失去唯一入口(失联)。
   const desktopTrayOptions = {
     getLocale: () => currentApplicationLocale,
     showCurrentWindow: () =>
@@ -1987,6 +2258,9 @@ app.whenReady().then(async () => {
     },
     logger,
   };
+  // CR-01：托盘实例是否创建成功必须成为可隐藏能力的一部分。DBus watcher 只能证明桌面
+  // 可能有 host，new Tray() 仍可能因图标缺失/会话未就绪抛错；此时隐藏窗口会让用户失去
+  // 唯一入口（失联）。trayReady 由创建结果置位，关窗与设置页能力查询都读它。
   if (process.platform === "win32") {
     desktopTrayReady = createDesktopTray(desktopTrayOptions) !== null;
   }
@@ -1998,9 +2272,16 @@ app.whenReady().then(async () => {
     if (process.platform !== "linux" || desktopTrayReady) {
       return;
     }
+    // Linux 托盘创建跟随能力而非设置开关（spec：docs/desktop/linux-close-to-tray.md）：
+    // 无 StatusNotifierWatcher 的桌面（GNOME 默认）上 new Tray() 静默失败，注册无人渲染的
+    // DBus name 没有意义；能力探测通过后再创建。用户装扩展后经设置页查询也会走到这里补建。
     const capability = await closeToTrayCapabilityMonitor.refresh();
     if (capability.supported) {
       desktopTrayReady = createDesktopTray({ ...desktopTrayOptions, platform: "linux" }) !== null;
+      // 托盘补建成功时回放当前未读数：创建前已有的未读不能等到下一次计数变化才出现在红点上。
+      if (desktopTrayReady) {
+        syncApplicationUnreadBadge(windowUnreadCountMap);
+      }
     }
   };
   if (process.platform === "linux") {
@@ -2040,8 +2321,8 @@ app.whenReady().then(async () => {
       }
       return result;
     },
-    updateBrowserGuestViewport: (tabId, viewport, windowId, desktopZoomFactor) =>
-      browserGuestManager.updateViewportFromRenderer(tabId, viewport, windowId, desktopZoomFactor),
+    updateBrowserGuestViewport: (tabId, viewport, windowId) =>
+      browserGuestManager.updateViewportFromRenderer(tabId, viewport, windowId),
     reportBrowserScreenshotSurfaceReady: (windowId, senderWebContentsId, payload) => {
       logger.debug("[browser-screenshot-surface] renderer ready", {
         windowId,
@@ -2070,6 +2351,10 @@ app.whenReady().then(async () => {
     },
     applyApplicationLocale: async (locale) => {
       currentApplicationLocale = locale;
+      // Host 的 ZCode endpoint 请求以此为实时语言；setting.json 写入可能滞后或失败，不能作为来源。
+      for (const child of windowHostProcessMap.values()) {
+        child.postMessage({ type: HostMessageTypes.ApplicationLocaleChanged, locale });
+      }
       windowsCuaOperationIndicator.refreshContent();
       rebuildMenu();
       for (const win of getApplicationWindowsExcludingCuaIndicator()) {
@@ -2126,99 +2411,161 @@ app.whenReady().then(async () => {
     getDesktopSessionActivity: () => ({
       runningAgentSessionCount: getRunningAgentSessionCount(),
     }),
+    syncWebRemoteControlWorkspaces: (windowId, workspaces) => {
+      webRemoteControlManager.syncAvailableWorkspaces(windowId, workspaces);
+      void webRemoteControlManager.restorePreviouslyEnabled(windowId, workspaces);
+    },
     syncAppSettings: syncImmediateAppSettings,
+    // 设置页置灰查询：monitor 带 stale 缓存，装完 AppIndicator 扩展重开设置页即可刷新。
+    // 设置页置灰查询：先确保托盘实例就绪（用户装扩展后首次查询会补建），再返回合并了
+    // trayReady 的最终能力，避免设置页显示可开启但关窗实际走确认退出的不一致（CR-01）。
+    refreshCloseToTrayCapability: async () => {
+      await ensureLinuxDesktopTray();
+      const capability = await closeToTrayCapabilityMonitor.refresh();
+      return {
+        supported: resolveCloseToTraySupported({
+          platform: process.platform,
+          desktopTrayReady,
+          capabilitySupported: capability.supported,
+        }),
+        gnomeLikeWithoutTray: capability.gnomeLikeWithoutTray,
+      };
+    },
     setShortcutRecordingActive,
     deviceMid,
   });
 
-  // 遥测移除（P1）：这里原有 registerRendererActionTraceIpc（renderer 用户操作 trace 的
-  // 配置读取与批次接收）与 registerRemoteIpcHandlers 的 appTelemetryRuntime /
-  // onOAuthCallbackHandledSideEffect / appTelemetryCore / reportRemoteUsageEvent /
-  // armsCustomContext / finalArmsCustomEventE2EEnabled 六个遥测选项。
+  disposeRendererActionTraceIpc = registerRendererActionTraceIpc({
+    rollout: rendererActionTraceRollout,
+    broker: rendererActionTraceBroker,
+    env: process.env,
+    logger,
+  });
+
   registerRemoteIpcHandlers({
     logger,
     confirmExecutableFileOpen,
     createRemoteWorkspaceSession: remoteSessionManager.createRemoteWorkspaceSession,
+    getRemoteConnectionStats: remoteSessionManager.getRemoteConnectionStats,
     disposeRemoteWorkspaceSession: remoteSessionManager.disposeRemoteWorkspaceSession,
     cancelPendingRemoteWorkspaceSessionsForWindow:
       remoteSessionManager.cancelPendingRemoteWorkspaceSessionsForWindow,
     bindRemoteWorkspaceSessionContext: remoteSessionManager.bindRemoteWorkspaceSessionContext,
     confirmRendererAttachmentReady: remoteSessionManager.confirmRendererAttachmentReady,
+    attachSourceSettings: (sender, sourceServerId) => {
+      const child = windowHostProcessMap.get(sender.id);
+      if (!child) throw new Error("Desktop Window Host is unavailable");
+      const { port1, port2 } = new MessageChannelMain();
+      const attachmentId = `source-settings-${randomUUID()}`;
+      child.postMessage(
+        {
+          type: HostMessageTypes.AttachServicePort,
+          requestId: randomUUID(),
+          attachmentId,
+          clientMode: "desktop-continuous",
+          scope: { kind: "source-settings", sourceServerId },
+        },
+        [port2],
+      );
+      sender.postMessage(
+        InternalChannels.SourceSettingsServicePort,
+        { attachmentId, sourceServerId },
+        [port1],
+      );
+      return { attachmentId };
+    },
     isDockerDaemonAvailable,
     listAvailableWSLDistros,
     listAvailableDockerContainers,
     listSSHConfigAliases,
   });
 
-  // 遥测移除（P1）：这里原有 await armsInitPromise、armsUserIdentitySync.refresh()、
-  // 「ZCODE_TELEMETRY_ENABLED && ZCODE_ARMS_RUM_ENDPOINT」下的 stability / resource / network
-  // 三个 configure*、configureDesktopMcpTelemetry、registerDesktopStabilityMonitors、
-  // registerDesktopResourceTelemetry 与 registerDesktopZCodeDataSizeTelemetry（含
-  // resolveResourceUsageScene / getSystemIdleTimeSeconds 判据）。ARMS 与数据体积上报整体删除，
-  // 本地内存诊断日志改为下方独立模块启动。
+  // 等待 ARMS 完成 init（含渲染进程注入监听），避免首窗 dom-ready 早于 SDK 注册导致无上报
+  await armsInitPromise;
 
-  // 主窗口 renderer 的 60 秒 heap 读数入口；随 App 生命周期常驻，只注册一次。
-  // 它保留的是 renderer → main 的本地诊断 IPC 通道，不是上报链路。
+  // ARMS init 完成后首次写入 user.name（落 device_mid）
+  void armsUserIdentitySync.refresh();
+
+  configureDesktopStabilityTelemetry({
+    deviceMid,
+    platform: process.platform,
+    appVersion: ZCODE_VERSION,
+    armsEnv: mapZCodeEnvToArmsRumEnv(desktopRuntimeEnv),
+  });
+  configureDesktopResourceTelemetry({
+    deviceMid,
+    platform: process.platform,
+    appVersion: ZCODE_VERSION,
+    armsEnv: mapZCodeEnvToArmsRumEnv(desktopRuntimeEnv),
+  });
+  configureDesktopMcpTelemetry({
+    deviceMid,
+    appVersion: ZCODE_VERSION,
+    armsEnv: mapZCodeEnvToArmsRumEnv(desktopRuntimeEnv),
+  });
+  configureDesktopNetworkTelemetry({
+    deviceMid,
+    platform: process.platform,
+    appVersion: ZCODE_VERSION,
+    armsEnv: mapZCodeEnvToArmsRumEnv(desktopRuntimeEnv),
+  });
+  registerDesktopStabilityMonitors(logger, crashCapturePaths);
+  registerDesktopResourceTelemetry(logger);
+  // 主窗口 renderer 的 60 秒 heap 样本入口；随 App 生命周期常驻，只注册一次。
   registerRendererHeapSampleIpc();
-
-  // ── 本地 Web 服务（远程控制 Slice 1）─────────────────────────────────────────
-  // 生产者（随包 .cjs / 静态根 / pty.node + spawn / 探活 / 选端口 / 停 pid）全在
-  // web-service/runtime.ts；这里只做**接线与注册**：状态由编排器持有，main 不承载业务状态。
-  // 令牌只经 connectionInfo 的 linkWithToken 交付渲染进程；status/changed 的载荷不含令牌。
-  const webServiceRuntime = createWebServiceRuntime({
-    resourceRoot: process.resourcesPath,
-    ...(app.isPackaged ? {} : { fallbackRoot: app.getAppPath() }),
-    nodeExecPath: process.execPath,
-    childEnv: { ELECTRON_RUN_AS_NODE: "1" },
-    onChildOutput: (chunk, stream) => logger.info(`[web-service:${stream}] ${chunk.trimEnd()}`),
-  });
-  // 连接面（谁连着）：main 侧带上令牌去请求本机服务端的 HTTP 端点（spec §6.4）。
-  // 令牌不跨 IPC 边界 —— 只有结果（已由 remoteControlClient 逐字段重建）转给渲染进程。
-  const webServiceConnectionPlane = createWebServiceConnectionPlane({
-    status: () => webServiceRuntime.controller.status(),
-    tokenPath: webServiceRuntime.tokenPath,
-  });
-  registerWebServiceIpc({
-    ipcMain,
-    controller: webServiceRuntime.controller,
-    connectionPlane: webServiceConnectionPlane,
-    broadcast: (channel, payload) => {
-      for (const win of BrowserWindow.getAllWindows()) {
-        if (!win.isDestroyed()) {
-          win.webContents.send(channel, payload);
-        }
-      }
+  const defaultDataBaseDir = process.env.HOME?.trim() || homedir();
+  registerDesktopZCodeDataSizeTelemetry({
+    context: {
+      appVersion: ZCODE_VERSION,
+      armsEnv: mapZCodeEnvToArmsRumEnv(desktopRuntimeEnv),
+      dataRootKind:
+        resolve(getDataBaseDir()) === resolve(defaultDataBaseDir) ? "default" : "custom",
+      deviceMid,
+      platform: process.platform,
     },
-    onError: (error, channel) => logger.error(`[web-service] ${channel} 失败`, error),
+    getSystemIdleTimeSeconds: () => powerMonitor.getSystemIdleTime(),
+    isAppBackground: () => resolveResourceUsageScene() === "background",
+    isZCodeBusy: () => getRunningAgentSessionCount() > 0,
+    logger,
+    rootPath: getZCodeDataRootDir(),
+    stateFile: join(app.getPath("userData"), "zcode-data-size-telemetry.json"),
   });
+  registerDesktopNetworkTelemetry(logger);
 
-  // main 进程自身的 60 秒内存诊断：门控后写一行 `[memory] role=main`，计数器取自
-  // mainMemoryDiagnosticsRegistry。遥测移除前它寄生在 10 秒资源采样节拍里（每 6 个 tick
-  // ≈60 秒读一次 main 内存），现在由本模块自持唯一的 unref 定时器。
-  mainMemoryDiagnosticsLog = startMainMemoryDiagnosticsLog({ logger });
-
-  // 社区版**不执行**远端强制升级门（force-update gate）。
-  //
-  // 为什么禁用：该门读的是**官方** `/api/v1/client/configs` 的 `forceUpdate.minimalVersion`，
-  // 命中后会阻止创建主窗口并 `app.quit()` —— 失败模式是"应用完全打不开"。对社区版而言：
-  //   1. 官方下发的 `minimalVersion` 面向官方发行版，社区版未必有对应版本可升；
-  //   2. 版本号形态不同（`3.14.1-ce.1` 这类带预发布后缀），即使剥离后缀比较，也可能出现
-  //      "官方要求 ≥ 3.15.0 而社区版最新仍是 3.14.1-ce.N" 的窗口期，用户直接无法使用；
-  //   3. 社区版没有强制用户升级的正当性 —— 用户在自己的机器上使用，升级与否应由用户决定。
-  //
-  // 注意这**只禁用强更门**，不影响更新检查与下载：更新源已绑定本项目自己的 GitHub Release
-  // （见 `applyUpdateProvider`），用户可在帮助菜单里正常检查并升级。
-  //
-  // 保留 `maybeBlockStartupForForceUpdate` 与其调用形态不删：`forceUpdateGuard` 仍被远端配置
-  // 解析等路径引用，且将来若要做"社区版自己的强更策略"，这里是唯一接线点。
-  const forceUpdateGuardResult = { blocked: false } as const;
-  logger.info("[force-update] 社区版跳过远端强制升级检查");
+  // 本地未打包 dev 构建（app.isPackaged === false）必须跳过远端强制升级 gate。
+  // 原因：force-update gate 只看 ZCODE_ENV === "production"，但 dev 构建（如 dev:desktop:cua
+  // 连真实后端测 computer use）虽指向 production 后端，版本号却滞后于线上 release（feature
+  // 分支不 bump 版本），会被 release minimalVersion 误判为"需强制升级"而启动秒退。force-update
+  // 是面向打包发布客户端的安全门，对未打包 dev 运行时无意义。打包版 app.isPackaged === true，
+  // gate 照常生效，对真实用户零影响。
+  const skipForceUpdateForLocalDevRuntime = !app.isPackaged;
+  const forceUpdateGuardResult =
+    ZCODE_PRODUCT_FLAVOR === "production" && !skipForceUpdateForLocalDevRuntime
+      ? await maybeBlockStartupForForceUpdate({
+          locale: currentApplicationLocale,
+          logger,
+          endpointOrigin: await resolveCurrentZCodeEndpointOrigin(),
+          onBlocked: () => {
+            forceUpdateMainWindowCreationBlocked = true;
+          },
+        })
+      : { blocked: false };
+  if (ZCODE_PRODUCT_FLAVOR !== "production") {
+    logger.info("[force-update] Preview 跳过远端强制升级检查");
+  } else if (skipForceUpdateForLocalDevRuntime) {
+    logger.info("[force-update] 本地 dev 构建（未打包）跳过远端强制升级检查");
+  }
+  if (forceUpdateGuardResult.blocked) {
+    return;
+  }
 
   logger.info("[startup] 创建主窗口");
   await primaryWindowCoordinator.ensurePrimaryWindow("app-ready");
 
-  // 遥测移除（P1）：这里原有 scheduleReportPerfAppStartAfterMainViewReady（主视图就绪后
-  // 上报 perf_app_start），随 desktopStabilityTelemetry 删除。
+  const primaryWindow = getApplicationWindowsExcludingCuaIndicator()[0];
+  if (primaryWindow) {
+    scheduleReportPerfAppStartAfterMainViewReady(primaryWindow.webContents, logger);
+  }
 
   // 启动后检测 CPU 架构是否匹配（如 Apple 芯片误装 x64 版本经 Rosetta 转译运行），
   // 命中后异步弹框提示安装原生架构版本，不阻塞主界面。
@@ -2232,7 +2579,7 @@ app.whenReady().then(async () => {
   });
 
   const protocolUrl = extractDeepLinkUrlFromArgs(process.argv);
-  if (startupDeepLinkConsumptionGate.shouldHandleReadyProtocolUrl(protocolUrl)) {
+  if (protocolUrl && startupDeepLinkConsumptionGate.shouldHandleReadyProtocolUrl(protocolUrl)) {
     handleDeepLink(protocolUrl, logger, {
       confirmationCopy: resolveExternalWorkspaceConfirmationCopy(),
       resolveApplicationWindow: () => getApplicationWindowsExcludingCuaIndicator()[0] ?? null,

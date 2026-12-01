@@ -18,6 +18,7 @@ export function pendingTopicPreparations(
     acceptedIds.add(row.botGroupSource.messageId);
     for (const message of row.botGroupSource.messages ?? []) acceptedIds.add(message.messageId);
   }
+  // 失败材料不再投影为临时消息，连同来源一起移除，避免残留空白轮次或错误块。
   return items.filter((item) => item.status !== "failed" && !acceptedIds.has(item.messageId));
 }
 

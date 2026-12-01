@@ -8,9 +8,12 @@ import {
   traceContextToLogContext,
 } from "../deps.js";
 import type { HookRunner, SessionId, ToolExecutor, TraceContext } from "../deps.js";
+import type { KbSearchInput } from "@zcode/contracts";
 import type { AgentRuntimeInternal } from "../internal.js";
 import type { AgentRuntimeDeps } from "../types.js";
 import { resolveRuntimeEmbeddedSearchEnabled } from "../methods/embedded-search-branch.js";
+import { searchAndActivateDeferredTools } from "./tool-deferral.js";
+import { searchKbCorpus } from "../methods/kb-search.js";
 import { getSessionShellSelectionFromConfig } from "../methods/session-shell-environment.js";
 import { createRuntimeSessionModePort } from "../session-mode-port.js";
 import { shouldSuppressSealedSubagentBashNotification } from "../../runtime-task/notification-policy.js";
@@ -71,13 +74,14 @@ function registerRuntimeBuiltInTools(runtime: AgentRuntimeInternal, deps: AgentR
     // 动态工作流灰度门：与 off-peak 相反，
     // 这里不能用端口在场做判据——十个工具的端口在任何 CLI 里都装配齐全，灰度是 Host 的决定。
     // 取值收在 tool-allowlist.ts，与分支刷新那个入口共用同一个推导。
-    includeDynamicWorkflow: resolveRuntimeDynamicWorkflowToolsIncluded(runtime.config),
-    // browserControlPort 只是宿主能力，不应隐式暴露高权限 node_repl。
+    includeDynamicWorkflow: resolveRuntimeDynamicWorkflowToolsIncluded(runtime),
+    // 修复原因：browserControlPort 只是宿主能力，不应隐式暴露高权限 node_repl。
     // node_repl/browser-use 由 ZCode 官方 browser-use 插件启停推导出的 runtimeFeatures 控制。
     includeNodeRepl: nodeReplEnabled,
     includeBrowserUse: browserUseEnabled,
+    // KbSearch 需要文件系统（语料索引与卡目录）；无文件系统的受限 runtime 不暴露。
+    includeKbSearch: Boolean(deps.fileSystemPort),
     embeddedSearchEnabled: resolveRuntimeEmbeddedSearchEnabled(runtime),
-    agentProfiles: runtime.config.subagents?.profiles,
     allowedTools: resolveBuiltInToolAllowlist(runtime.config),
     // workflow_child 的结构性禁用（CreateWorkflow/SaveWorkflow 因 alwaysAsk 隐形挂起；
     // ResumeWorkflowRun 已免确认但因「child 内不得再编排」仍在列）在 helper
@@ -170,6 +174,25 @@ function createRuntimeToolExecutor(
     backgroundTaskControlPort: {
       stopBackgroundTask: runtime.stopBackgroundTask.bind(runtime),
     },
+    toolSearchControlPort: {
+      search: async (query: string, limit?: number) =>
+        searchAndActivateDeferredTools(runtime, query, limit),
+    },
+    // KbSearch（140 §P1-5）：与每轮 kb_recall 共用索引与召回缓存；文件系统缺席时
+    // 不装配端口，handler 诚实报「能力不可用」。
+    ...(deps.fileSystemPort
+      ? {
+          kbSearchControlPort: {
+            search: (request: KbSearchInput) =>
+              searchKbCorpus({
+                runtime,
+                fileSystem: deps.fileSystemPort!,
+                workingDirectory: runtime.workingDirectory,
+                request,
+              }),
+          },
+        }
+      : {}),
     executionPort: deps.executionPort,
     browserControlPort: browserUseEnabled ? deps.browserControlPort : undefined,
     browserDocumentationRoot: browserUseEnabled
@@ -182,7 +205,7 @@ function createRuntimeToolExecutor(
     pdfDocumentPort: deps.pdfDocumentPort,
     embeddedSearchBackend: runtime.config.embeddedSearchBackend,
     nativeSearchEnhancementsEnabled: runtime.config.nativeSearchEnhancementsEnabled,
-    // 危险命令策略随 session 创建固定（工具与权限页）。缺席即严格。
+    // 工具策略：以前只存在于 settings 与 executor 类型里，装配点没传 ⇒ 设置页永不生效。
     dangerousCommandPolicy: runtime.config.dangerousCommandPolicy,
     skillPort: deps.skillPort,
     subagentPort: runtime.subagentPort,
@@ -192,6 +215,7 @@ function createRuntimeToolExecutor(
     artifactStore: deps.artifactStore,
     automationPort: deps.automationPort,
     offPeakPort: deps.offPeakPort,
+    topicResourcePort: deps.topicResourcePort,
     sessionStore: deps.sessionStore,
     sessionModePort: createRuntimeSessionModePort(runtime),
     workflowPort: deps.workflowPort,
@@ -199,6 +223,9 @@ function createRuntimeToolExecutor(
     dynamicWorkflowSnippetPort: deps.dynamicWorkflowSnippetPort,
     modelCatalogPort: deps.modelCatalogPort,
     runtimeTaskRegistry: runtime.runtimeTaskRegistry,
+    registerResidencyBlockingWork: (work) => {
+      void runtime.trackResidencyBlockingWork(work).catch(() => undefined);
+    },
     readFileState: runtime.readFileState,
     // 工作流创作工具的技能门（tool/handlers/workflow-skill-gate.ts）：按模型此刻看得见的历史回答
     // 「读过技能没有」。只在会话真有 Skill 工具时给探针——没有 skillPort 的会话装不上那个技能，

@@ -16,9 +16,11 @@ export * from "./grep.js";
 export * from "./webfetch.js";
 export * from "./agent.js";
 export * from "./skill.js";
+export * from "./kb-search.js";
 export * from "./todo.js";
 export * from "./automation.js";
 export * from "./off-peak.js";
+export * from "./get-context-remaining.js";
 export * from "./target.js";
 export * from "./plan-mode.js";
 export * from "./ask-user-question.js";
@@ -30,9 +32,6 @@ export * from "./read-session-context.js";
 export * from "./submit-result.js";
 export * from "./websearch.js";
 export * from "./workflow.js";
-// 确认窗调参的两个 schema（CreateWorkflow / AmendWorkflow 共用）；core 的 handler 与
-// executor 的 input-adjustments 链读它，漏掉这行消费方拿不到回填块与应答解析。
-export * from "./workflow-settings.js";
 export * from "./create-workflow.js";
 // 修订入口：名字常量被 core 的
 // 分派、权限服务的 owner 规则、bootstrap 的 actor 禁用名单与 TUI/headless 旁路读走。
@@ -65,3 +64,7 @@ export * from "./performance.js";
 
 // Shared types (only once to avoid duplicates)
 export type { DiffHunk, GitDiff } from "./write.js";
+export * from "./fill-workflow-hole.js";
+export * from "./workflow-settings.js";
+export * from "./tool-search.js";
+export * from "./deferred-tool-call.js";

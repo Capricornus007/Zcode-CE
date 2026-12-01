@@ -24,10 +24,8 @@ import {
 } from "./channelRuntime.js";
 
 interface FeishuChannelRuntimeDeps {
-  // Modified by ZCode: 增量自上游 aac47556——连接失效（token 过期/重连）回调，
-  // X7：失效时让上层作废历史快照 epoch，避免群任务路由读到过期授权下的旧状态。
-  onConnectionInvalidated?(botId: string): void;
   runBackgroundTasks?: boolean;
+  onConnectionInvalidated?(botId: string): void;
   credentialService: ICredentialService;
   logger: BotRuntimeLogger;
   statusSink: BotRuntimeStatusSink;
@@ -38,6 +36,8 @@ interface FeishuChannelRuntimeDeps {
     provider: BotProvider,
     payload: unknown,
   ): Promise<BotProviderCallbackResult>;
+  acquireWebSocketLock?: typeof acquireFeishuWebSocketLock;
+  startWebSocket?: typeof startFeishuBotWebSocket;
 }
 
 export function createFeishuChannelRuntime(deps: FeishuChannelRuntimeDeps) {
@@ -67,7 +67,7 @@ export function createFeishuChannelRuntime(deps: FeishuChannelRuntimeDeps) {
     while (!signal.aborted) {
       let lock: Awaited<ReturnType<typeof acquireFeishuWebSocketLock>>;
       try {
-        lock = await acquireFeishuWebSocketLock(bot);
+        lock = await (deps.acquireWebSocketLock ?? acquireFeishuWebSocketLock)(bot);
       } catch (error) {
         if (signal.aborted) {
           return;
@@ -107,7 +107,7 @@ export function createFeishuChannelRuntime(deps: FeishuChannelRuntimeDeps) {
           message: "Feishu WebSocket is connecting.",
         });
         deps.onConnectionInvalidated?.(bot.id);
-        client = await startFeishuBotWebSocket({
+        client = await (deps.startWebSocket ?? startFeishuBotWebSocket)({
           bot,
           signal,
           onConnectionStateChange: (state) => {
@@ -152,7 +152,10 @@ export function createFeishuChannelRuntime(deps: FeishuChannelRuntimeDeps) {
         });
         // Bugfix：首次 ready 不是长连接生命周期终点。SDK 重连耗尽必须进入 catch，
         // 才能更新错误状态、关闭 client、释放跨窗口锁并进入外层恢复循环。
-        await Promise.race([waitForAbort(signal), client.terminated]);
+        await Promise.race([
+          waitForAbort(signal),
+          client.terminated ?? new Promise<void>(() => undefined),
+        ]);
       } catch (error) {
         if (signal.aborted) {
           return;
@@ -166,7 +169,7 @@ export function createFeishuChannelRuntime(deps: FeishuChannelRuntimeDeps) {
         // Modified by ZCode: 缺 SDK 是永久性条件（本仓库不随包分发
         // @larksuiteoapi/node-sdk），重试永远不会成功。继续 5s 自旋只会刷日志、
         // 并把用户面永久停在一个不会自愈的 error 上。这里直接退出 runBot，
-        // 让状态停在上面那条可操作错误上。
+        // 让状态停在上面那条可操作错误上。（3.15.1 升级整取官方版时被冲掉，重植。）
         if (error instanceof FeishuSdkUnavailableError) {
           return;
         }

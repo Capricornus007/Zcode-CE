@@ -1,5 +1,6 @@
 // Modified by ZCode: 自上游 zai-org/ZCode v3.18.2 (fec97590, Apache-2.0) 并入 prompt 快照（system 字节稳定）。
 import { PermissionService, ToolScheduler } from "./deps.js";
+import type { ModelRequestSessionFeature } from "@zcode/contracts";
 import type {
   Logger,
   ModelSelection,
@@ -51,10 +52,15 @@ import type {
 } from "./types.js";
 import type { RuntimeCommandQueue } from "./command-queue.js";
 import type { RuntimeTaskRegistry } from "../runtime-task/registry.js";
+import type { WorkflowBlockedReminderClock } from "../runtime-task/workflow-blocked-reminder.js";
+import type { DynamicWorkflowActivationSource } from "./methods/dynamic-workflow-activation.js";
 import type { AgentRuntimeCoreMethods } from "./internal-methods.js";
 import type { AgentRuntimeTurnMethods } from "./internal-turn-methods.js";
 import type { AgentRuntimeHookMethods } from "./internal-hook-methods.js";
+import type { MemoryRecallState } from "../memory/recall/index.js";
+import type { ProjectMemoryRecallPrefetch } from "./helpers/project-memory-recall.js";
 import type { ProjectMemoryExtractionScheduler } from "./helpers/project-memory-extraction.js";
+import type { ProjectMemoryUpdate } from "./helpers/project-memory-dream.js";
 import type { RuntimeTelemetryFacade } from "../telemetry/runtime-telemetry.js";
 import type { WorkspaceHookRuntimeAdmissionPort } from "../hooks/workspace-hook-runtime-admission.js";
 import type { PromptSnapshot } from "./helpers/prompt-snapshot.js";
@@ -88,31 +94,74 @@ export interface AgentRuntimeInternal
   messageHistory: MessageHistory;
   readFileState: ReadFileStateMap;
   cachedTools: ModelToolContract[] | null;
+  /** ToolSearch 激活的延迟工具名（见 runtime/helpers/tool-deferral.ts）。 */
+  readonly activatedDeferredToolNames: Set<string>;
+  /** 工作流工具面是否已注册（launch.md「On demand: activation」）；非 onDemand 会话出生即 true。 */
+  dynamicWorkflowToolsActivated: boolean;
+  dynamicWorkflowActivationSource?: DynamicWorkflowActivationSource;
+  /** 本会话用过的能力标签（session-features 模块是唯一写入方）；只增不减。 */
+  sessionFeatures: Set<ModelRequestSessionFeature>;
+  /** session-features entry 写入队列的尾部；串行写，避免旧集合覆盖新集合。 */
+  sessionFeaturesWrite: Promise<void>;
   contextBuilder: ContextBuilder | null;
   contextInitialized: boolean;
   contextSourceSnapshot?: ContextSourceSnapshot;
+  // 新会话初始化时刚读过的 Git 尚未用于宣告；第一次判断后清除，恢复的会话不设。
+  sessionStartGitPrefetch?: boolean;
+  // 本 runtime 已确认不是 Git 仓库的目录；同一目录不再检查（目录里 git init 后由新 runtime 发现）。
+  nonGitDirectories?: Set<string>;
+  // 从存储恢复的 runtime 还没有自己读过是否仓库；第一次环境公告读一次后清除。
+  repositoryRecheckPending?: boolean;
   latestContextBuildResult?: ContextBuildResult;
   memoryRoot?: string;
   memoryIndexContent?: string;
+  memoryRecallState: MemoryRecallState;
+  memoryRecallPrefetch?: ProjectMemoryRecallPrefetch;
   memoryExtractionScheduler?: ProjectMemoryExtractionScheduler;
+  memoryDreamLastScanAtMs: number;
+  pendingMemoryUpdate?: ProjectMemoryUpdate;
   contextSourcePort?: ContextSourcePort;
   skillPort?: SkillPort;
   mcpPort?: McpPort;
   mcpStartupPromise?: Promise<McpConnectionSnapshot>;
   residencyBlockingWorkCount: number;
+  residencyBlockingWork: Set<Promise<unknown>>;
   mcpInitialized: boolean;
   mcpToolsRegistered: boolean;
+  /** 初始化 / 上次刷新时注册的 MCP 工具名与集合签名。 */
+  registeredMcpToolNames?: string[];
+  mcpToolsSignature?: string;
+  mcpToolListRevision?: number;
   subagentPort?: SubagentPort;
+  getAgentDefinitions: NonNullable<AgentRuntimeDeps["getAgentDefinitions"]>;
+  prepareAgentDefinitions: (input: {
+    signal: AbortSignal;
+    traceContext: TraceContext;
+  }) => Promise<void>;
+
   dynamicWorkflowRunPort?: DynamicWorkflowRunPort;
   modelCatalogPort?: ModelCatalogPort;
   runtimeTaskRegistry: RuntimeTaskRegistry;
+  /**
+   * 「run 还欠着决定、主代理闲着」的提醒钟（methods/dynamic-workflow-blocked-reminder.ts）。真实 runtime 上
+   * 恒在场；可选只为让手写的局部 runtime 桩不必带它。
+   */
+  workflowBlockedReminder?: WorkflowBlockedReminderClock;
   branchGeneration: number;
   artifactStore?: ToolArtifactStorePort;
+  /** CE 线增量：最近一次模型请求的上下文压力（0-1，input/窗口）；供工具执行层收缩预算。 */
+  lastContextPressure?: number;
+  /** CE 线增量：缓存保活定时器句柄（cache-keep-alive 方法持有）。 */
+  cacheKeepAliveTimer?: ReturnType<typeof setTimeout>;
+  /** CE 线增量⑧：本会话累计 compact 次数（≥2 时摘要附降准警告）。 */
+  sessionCompactCount?: number;
   executionPort?: ExecutionPort;
   fileSystemPort?: FileSystemPort;
   imageProcessorPort?: ImageProcessorPort;
   pdfDocumentPort?: PdfDocumentPort;
   skillLoadOutcome?: SkillLoadOutcome;
+  /** CE 线增量：缓存保活请求入口（cache-keep-alive 方法实现并绑定）。 */
+  sendCacheKeepAliveRequest(): Promise<void>;
   workingDirectory: string;
   workspaceRoot: string;
   sessionStore?: SessionStorePort;
@@ -127,7 +176,6 @@ export interface AgentRuntimeInternal
   mainTurnCacheHitAggregate: MainTurnCacheHitAggregate;
   currentTurnFileChanges: RuntimeTurnFileChangeMap;
   lastAssistantCompletedAtMs?: number;
-  lastEmittedLocalDate?: string;
   autoCompactConsecutiveFailures: number;
   runtimeCommandQueue: RuntimeCommandQueue;
   runtimeCommandDrainActive: boolean;
@@ -143,6 +191,8 @@ export interface AgentRuntimeInternal
   queueAutoDrain: boolean;
   queueExternalDrainActive: boolean;
   shuttingDown: boolean;
+  readonly shutdownSignal: AbortSignal;
+  workChanged: Set<() => void>;
   backgroundTaskNotificationsSealed: boolean;
   backgroundTaskNotificationSealReason?: BackgroundTaskNotificationSealReason;
   pendingModelChangeTimeline?: PendingModelChangeTimeline;

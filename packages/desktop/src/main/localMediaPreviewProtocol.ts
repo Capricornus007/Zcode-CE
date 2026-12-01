@@ -134,10 +134,10 @@ export function createLocalMediaPreviewPathRegistry(
  * 缺少 standard 时 Chromium 不会按标准 URL 处理文件尾读取，导致 moov 位于 mdat
  * 之后的 MP4 被误判为不可解码；standard 与 stream 共同保留本地视频的元数据读取和 seek。
  */
-// Modified by ZCode: 自上游 aac47556 (Apache-2.0) 增量并入(F5):registerSchemesAsPrivileged 只能调用一次
-// (后一次覆盖前一次),插件 UI 沙箱的 zcode-sandbox 等其他 privileged scheme 必须在同一次调用里注册。
 export function registerLocalMediaPreviewScheme(
   protocol: LocalMediaPreviewSchemeRegistrar,
+  // registerSchemesAsPrivileged 只能调用一次（后一次覆盖前一次），其他 privileged scheme
+  // （如插件 UI 沙箱的 zcode-sandbox）必须在这同一次调用里一起注册。
   additionalSchemes: Array<{ scheme: string; privileges: Record<string, boolean> }> = [],
 ): void {
   protocol.registerSchemesAsPrivileged([

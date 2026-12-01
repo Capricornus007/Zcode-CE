@@ -5,7 +5,6 @@ import {
   type EmbeddedBrowserSitePermissionUpdateRequest,
 } from "@zcode/shared";
 import { clearEmbeddedBrowserData, importChromeBrowserData } from "./browserDataManager.js";
-// Modified by ZCode: 自上游 aac47556 (Apache-2.0) 增量并入(F9)。
 import {
   clearEmbeddedBrowserSitePermissions,
   getEmbeddedBrowserSitePermissionSnapshot,
@@ -30,7 +29,6 @@ export function registerBrowserDataIpcHandlers(logger: {
     }
     return clearEmbeddedBrowserData({ logger, mode });
   });
-  // F9(上游 aac47556):站点权限设置标签页的四个 IPC——唯一数据源是 main 的站点权限管理器。
   ipcMain.handle(PlatformChannels.GetEmbeddedBrowserSitePermissions, () =>
     getEmbeddedBrowserSitePermissionSnapshot(),
   );

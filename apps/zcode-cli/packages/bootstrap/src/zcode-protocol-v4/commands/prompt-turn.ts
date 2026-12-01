@@ -1,3 +1,4 @@
+import { OFF_PEAK_EXECUTION_TOOL_DENYLIST } from "@zcode/shared";
 // 原生 prompt turn 运行器。
 //
 // Core admission 只负责接受输入并建立 session-scoped reservation；本文件不再拥有
@@ -7,14 +8,13 @@ import { type TurnBackgroundAttribution, type TurnInputIntentMetadata } from "@z
 import type { TurnAttachment } from "@zcode/core";
 import type { ZCodeAutomationBotDeliveryTarget } from "@zcode/shared";
 import type { SendInputOptions, SendInputResult } from "../../app/types.js";
-import { runWithSessionResidencyFinalization } from "../../zcode-protocol/session-residency.js";
+import { runWithSessionResidencyFinalization } from "../../session-execution/index.js";
 import type { V4CommandCoreHost, V4SessionRecordView } from "./types.js";
 
 export interface StartPromptTurnParamsBase {
   content: string;
   /** v4 锚点：inputId=queryId=commandId（权威数据 sourceCommandId 对账）。 */
   inputId: string;
-  inputPresentation?: SendInputOptions["inputPresentation"];
   /** 附件命令面：AttachmentRef 已在 handler 层映射为 core TurnAttachment。 */
   attachments?: TurnAttachment[];
   browserAmbientContext?: SendInputOptions["browserAmbientContext"];
@@ -23,13 +23,10 @@ export interface StartPromptTurnParamsBase {
   modelExecution?: SendInputOptions["modelExecution"];
   sharedContextRefs?: SendInputOptions["sharedContextRefs"];
   toolDisallowlist?: readonly string[];
-  /** sendQueuedNow 已持有 Core promotion lease，要求这次 admission 只能占用空闲位。 */
-  requireIdle?: boolean;
-  // Modified by ZCode:X1。编辑重发在 rewind 提交后可能撞上 Core 仍在收口旧 turn：
-  // admission 瞬间会话恰好空闲会让这条输入被直接启动，而不是按编辑语义排队成独立 turn。
-  // 置位后 admission 只能入队，canonical-intent-replay 据此验证落地结果。
   /** 当前输入必须保留为未来独立 turn，不能因 admission 瞬间转为空闲而直接启动。 */
   requireQueue?: boolean;
+  /** sendQueuedNow 已持有 Core promotion lease，要求这次 admission 只能占用空闲位。 */
+  requireIdle?: boolean;
   /** Bot 入站 turn 的稳定回推地址；仅在本 turn 内暴露给 CronCreate。 */
   botDeliveryTarget?: ZCodeAutomationBotDeliveryTarget;
 }
@@ -58,6 +55,11 @@ export class V4PromptRejectedError extends Error {
   }
 }
 
+/** 旧 queue promotion 兼容谓词：新的 Core admission 不再产生 projection authority 不确定态。 */
+export function isPromptTurnStartUncertainFailure(_error: unknown): boolean {
+  return false;
+}
+
 /**
  * 只执行 prompt 的模型准入检查，不接纳输入、不修改 turn 生命周期。
  *
@@ -70,6 +72,7 @@ export async function preflightPromptTurn(
   record: V4SessionRecordView,
   params: StartPromptTurnParams,
 ): Promise<void> {
+  // 排队输入的 execution 只在提升边界应用，准入阶段一律按普通 Selection 预检，供卡失效后提升。
   const usesExecutionSelection =
     params.modelExecution?.selectionScope === "execution" && !params.requireQueue;
   if (!usesExecutionSelection && record.restoreWarning) {
@@ -130,6 +133,18 @@ export async function startPromptTurn(
   return startPromptTurnAfterPreflight(host, record, params);
 }
 
+/**
+ * destructive edit/retry 已在 branch cut 前完成同一份准入检查；提交后必须直接消费该结果。
+ * Bug 根因：再次读取可变 Registry 会在历史已截断后拒绝 replacement input。
+ */
+export async function startPreflightedPromptTurn(
+  host: V4CommandCoreHost,
+  record: V4SessionRecordView,
+  params: StartPromptTurnParams,
+): Promise<PromptTurnStartResult> {
+  return startPromptTurnAfterPreflight(host, record, params);
+}
+
 async function startPromptTurnAfterPreflight(
   host: V4CommandCoreHost,
   record: V4SessionRecordView,
@@ -172,7 +187,6 @@ async function startPromptTurnAfterPreflight(
           ? { browserAmbientContext: params.browserAmbientContext }
           : {}),
         inputId: params.inputId,
-        ...(params.inputPresentation ? { inputPresentation: params.inputPresentation } : {}),
         ...turnBackgroundAttributionOf({
           automationId: activeAutomationId,
           // 归因用解析后的 id：resume 段仅靠 inputId 前缀兜底时也要进 core loop state。
@@ -183,9 +197,8 @@ async function startPromptTurnAfterPreflight(
         ...(params.modelExecution ? { modelExecution: params.modelExecution } : {}),
         ...(params.sharedContextRefs ? { sharedContextRefs: params.sharedContextRefs } : {}),
         ...(turnToolDisallowlist ? { toolDisallowlist: turnToolDisallowlist } : {}),
-        ...(params.requireIdle ? { requireIdle: true } : {}),
-        // Modified by ZCode:X1：编辑重发要求排队成未来独立 turn（见 params.requireQueue 注释）。
         ...(params.requireQueue ? { requireQueue: true } : {}),
+        ...(params.requireIdle ? { requireIdle: true } : {}),
         queryId: params.inputId as SendInputOptions["queryId"],
       },
     );
@@ -266,14 +279,14 @@ function clearPromptRecordState(
   record.activeBotDeliveryTarget = previousBotDeliveryTarget;
 }
 
-function buildTurnToolDisallowlist(
+export function buildTurnToolDisallowlist(
   params: Pick<StartPromptTurnParams, "automationId" | "offPeakTaskId" | "toolDisallowlist">,
   activeAutomationId = params.automationId,
   activeOffPeakTaskId = params.offPeakTaskId,
 ): readonly string[] | undefined {
   const tools = new Set(params.toolDisallowlist ?? []);
   if (activeAutomationId) {
-    // automation 派发漏传身份时，后续 model step 会重新暴露 Cron 写工具。
+    // Host 显式注入 automation 身份后，后续 model step 不能重新暴露 Cron 写工具。
     for (const toolName of AUTOMATION_MUTATION_TOOL_NAMES) tools.add(toolName);
   }
   if (activeOffPeakTaskId) {
@@ -285,18 +298,13 @@ function buildTurnToolDisallowlist(
 }
 
 export function resolveTurnAutomationId(
-  params: Pick<StartPromptTurnParams, "automationId" | "inputId">,
+  params: Pick<StartPromptTurnParams, "automationId">,
 ): string | undefined {
-  const explicit = params.automationId?.trim();
-  if (explicit) return explicit;
-  const inputId = params.inputId.trim();
-  if (!inputId.startsWith(AUTOMATION_INPUT_ID_PREFIX)) return undefined;
-  const separatorIndex = inputId.indexOf(":");
-  const automationId = separatorIndex >= 0 ? inputId.slice(0, separatorIndex) : inputId;
-  return automationId.length > AUTOMATION_INPUT_ID_PREFIX.length ? automationId : undefined;
+  // Bug 原因：commandId/inputId 可由调用方指定，追踪字段不能提升为 CronPauseSelf 的授权身份。
+  return params.automationId?.trim() || undefined;
 }
 
-function resolveTurnOffPeakTaskId(
+export function resolveTurnOffPeakTaskId(
   params: Pick<StartPromptTurnParams, "offPeakTaskId" | "inputId">,
 ): string | undefined {
   const explicit = params.offPeakTaskId?.trim();
@@ -325,10 +333,9 @@ export function turnBackgroundAttributionOf(params: {
   return {};
 }
 
-const AUTOMATION_INPUT_ID_PREFIX = "automation-";
 const AUTOMATION_MUTATION_TOOL_NAMES = ["CronCreate", "CronUpdate", "CronDelete"] as const;
 // 独立常量，绝不并入 AUTOMATION_MUTATION_TOOL_NAMES（cron 轮放行 OffPeakCreate）。
 // 与 core turn-loop-state 同值——闲时轮同时隐藏 SendMessage / Workflow（两者会在本轮
 // modelExecution 之外重启子 Agent）。
 const OFF_PEAK_INPUT_ID_PREFIX = "offpeak-";
-const OFF_PEAK_MUTATION_TOOL_NAMES = ["OffPeakCreate", "SendMessage", "Workflow"] as const;
+const OFF_PEAK_MUTATION_TOOL_NAMES = OFF_PEAK_EXECUTION_TOOL_DENYLIST;

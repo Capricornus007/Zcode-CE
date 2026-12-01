@@ -108,12 +108,13 @@ const messages = {
     streamingToolSummaries: "工具摘要",
     stopSubmitted: "已停止当前任务生成。",
     unknownCommand: "未知命令：**/{command}**",
-    // Modified by ZCode: 本地增量——provider runtime headers 稳定码的可操作文案（fix.2，见 taskFailureMessage.ts）。
+    taskFailed: "任务失败：{message}",
+    // CE 线增量（provider runtime headers 面）：两种稳定失败码各配一条可操作文案。
+    // 分流在 taskFailureMessage.ts，按稳定码判定，不按文案匹配。
     taskFailedProviderRuntimeHeadersUnavailable:
       "本机没有可用于完成这次安全校验的界面。请在 ZCode 桌面端打开这个会话后重试。",
     taskFailedProviderRuntimeHeadersCapabilityMissing:
       "当前渠道需要人工完成一次安全校验，而机器人无法完成。请在 ZCode 桌面端或浏览器界面打开这个会话，完成校验后重试；也可以改用不需要校验的渠道。",
-    taskFailed: "任务失败：{message}",
     groupTaskQueued:
       "当前任务还有排队输入（可能已暂停）。请在 Desktop 处理或移除队列后再切换任务；/停止 不会清空队列。",
     groupTaskInteraction: "当前任务正在等待回答或审批。请先处理该交互，或使用 /停止 结束当前任务。",
@@ -242,12 +243,11 @@ const messages = {
     streamingToolSummaries: "Tool summaries",
     stopSubmitted: "Current task generation stopped.",
     unknownCommand: "Unknown command: **/{command}**",
-    // Modified by ZCode: 本地增量——provider runtime headers 稳定码的可操作文案（fix.2，见 taskFailureMessage.ts）。
+    taskFailed: "Task failed: {message}",
     taskFailedProviderRuntimeHeadersUnavailable:
       "This machine has no interface available to complete the security check. Open this session in the ZCode desktop app and try again.",
     taskFailedProviderRuntimeHeadersCapabilityMissing:
       "This channel needs a security check completed by a person, which the bot cannot do. Open this session in the ZCode desktop app or a browser to finish the check and retry, or switch to a channel that does not need it.",
-    taskFailed: "Task failed: {message}",
     groupTaskQueued:
       "The current task still has queued inputs, possibly paused. Process or remove them in Desktop before switching tasks; /stop does not clear the queue.",
     groupTaskInteraction:

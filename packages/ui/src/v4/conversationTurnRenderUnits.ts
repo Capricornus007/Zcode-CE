@@ -12,6 +12,7 @@ export type {
 import type {
   AssistantTextRow,
   ConversationRow,
+  ConversationRowsPartition,
   HookInvocationRow,
   SessionPhase,
   TimelineMarkerRow,

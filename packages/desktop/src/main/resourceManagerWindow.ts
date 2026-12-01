@@ -15,7 +15,9 @@ import {
   type ZCodeProvider,
 } from "@zcode/shared";
 import { logger } from "./logger.js";
+import { configureNetworkCaptureHost, observeNetworkWindow } from "./resourceManagerNetwork.js";
 import { normalizeElectronCpuToMachinePercent } from "./electronCpuNormalization.js";
+import type { ChromiumProcessRolePids } from "./processResourceRoleClassifier.js";
 import { buildAuxiliaryRendererName } from "./resourceManagerProcessNames.js";
 import {
   forgetHostResourceUsage,
@@ -35,11 +37,11 @@ const RESOURCE_MANAGER_WINDOW_TITLE = "Resource Manager";
 const BROWSER_USE_PLUGIN_NAME = "browser-use";
 
 /** 系统整机 CPU：两次 os.cpus() 之间 busy / total 的差分 */
-interface SystemCpuMeter {
+export interface SystemCpuMeter {
   read(): number;
 }
 
-function createSystemCpuMeter(
+export function createSystemCpuMeter(
   readCpus: () => Array<{ times: Record<string, number> }> = () => os.cpus(),
 ): SystemCpuMeter {
   let previous: { busy: number; total: number } | null = null;
@@ -146,8 +148,67 @@ export function isMainApplicationWindowWebContents(webContentsId: number): boole
   return mainApplicationWindowWebContentsIds.has(webContentsId);
 }
 
+/** cron scheduler 的 utilityProcess，由 spawn 点登记。 */
+const schedulerProcesses = new Set<ElectronUtilityProcess>();
+
+export function registerSchedulerProcess(child: ElectronUtilityProcess): void {
+  schedulerProcesses.add(child);
+}
+
+export function unregisterSchedulerProcess(child: ElectronUtilityProcess): void {
+  schedulerProcesses.delete(child);
+}
+
+function collectUtilityProcessPids(children: Iterable<ElectronUtilityProcess>): Set<number> {
+  const pids = new Set<number>();
+  for (const child of children) {
+    if (child.pid != null && child.pid > 0) {
+      pids.add(child.pid);
+    }
+  }
+  return pids;
+}
+
+/**
+ * 当前各进程角色的 pid 快照，供资源遥测按 process_role 拆分使用
+ *
+ * getAppMetrics 不直接给 renderer / host / scheduler 的角色，需结合
+ * BrowserWindow / webContents / utilityProcess 注册表才能可靠归类。
+ */
+export function collectChromiumProcessRolePids(): ChromiumProcessRolePids {
+  const mainWindowRendererPids = new Set<number>();
+  const guestRendererPids = new Set<number>();
+
+  for (const contents of electronWebContents.getAllWebContents()) {
+    if (contents.isDestroyed()) {
+      continue;
+    }
+    const rendererPid = contents.getOSProcessId();
+    if (rendererPid <= 0) {
+      continue;
+    }
+    if (mainApplicationWindowWebContentsIds.has(contents.id)) {
+      mainWindowRendererPids.add(rendererPid);
+      continue;
+    }
+    // 内置浏览器 tab 是真实 `<webview>` guest；辅助窗口与 DevTools 落到 chromium_other。
+    if (contents.getType() === "webview") {
+      guestRendererPids.add(rendererPid);
+    }
+  }
+
+  return {
+    mainPid: process.pid,
+    mainWindowRendererPids,
+    guestRendererPids,
+    hostPids: collectUtilityProcessPids(hostProcesses.values()),
+    schedulerPids: collectUtilityProcessPids(schedulerProcesses),
+  };
+}
+
 export function registerHostProcess(label: string, child: ElectronUtilityProcess): void {
   hostProcesses.set(label, child);
+  configureNetworkCaptureHost(child);
 }
 
 export function unregisterHostProcess(label: string): void {
@@ -214,6 +275,7 @@ export function openResourceManager(): void {
     },
   });
 
+  observeNetworkWindow(instance, () => hostProcesses.values());
   // 与主窗口保持一致：生产包始终加载签名包内的渲染资源。
   if (!app.isPackaged && process.env["ELECTRON_RENDERER_URL"]) {
     const base = process.env["ELECTRON_RENDERER_URL"];
@@ -401,7 +463,7 @@ function collectUnsampledAgentProcesses(sampledPids: Set<number>): ResourceUsage
 const systemCpuMeter = createSystemCpuMeter();
 
 /** 一次完整快照：Electron 进程 + Host 采样的外部进程 + 系统总量 */
-async function buildResourceUsageSnapshot(
+export async function buildResourceUsageSnapshot(
   options: { includeHosts?: boolean; signal?: AbortSignal } = {},
 ): Promise<ResourceUsageSnapshot> {
   const electronProcesses = collectElectronProcesses();

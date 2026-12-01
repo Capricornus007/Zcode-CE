@@ -1,4 +1,3 @@
-// Modified by ZCode: 搬自上游 zai-org/ZCode aac47556 (Apache-2.0)；内置浏览器权限治理(F9),与上游一致,仅随本仓 shared 通道名。
 import type { EmbeddedBrowserPermissionDeviceOption } from "@zcode/shared";
 
 /** select-* 事件携带的 Electron 设备对象（HID/USB/Serial/Bluetooth 字段各异）映射为统一弹窗选项。 */

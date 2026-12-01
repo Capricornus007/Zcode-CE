@@ -2,23 +2,24 @@
 // Bash Tool Handler
 // ============================================================
 
+import { matchDangerousCommand } from "./guarded/command.js";
 import {
-  BashInputJsonSchema,
   BashInputSchema,
+  BashInputJsonSchema,
   BashOutputJsonSchema,
   BashOutputSchema,
   CoreErrorType,
   SessionEventType,
   createCoreError,
-  type BackgroundExecutionStartResult,
   type BashInput,
   type BashOutput,
+  type BackgroundExecutionStartResult,
   type CommandCategory,
   type CommandExecutionSpanWriter,
   type CommandShellKind,
   type ExecutionEvent,
-  type ExecutionRequest,
   type ExecutionResult,
+  type ExecutionRequest,
   type ExecutionRunOptions,
   type ExecutionShellSelection,
   type TraceContext,
@@ -27,12 +28,6 @@ import {
   shouldInjectEmbeddedSearchBashPrelude,
   supportsEmbeddedSearchShellSelection,
 } from "../../embedded-search/shell.js";
-import {
-  DEFAULT_BASH_TIMEOUT_POLICY,
-  resolveBashTimeoutMs,
-  type BashTimeoutPolicy,
-} from "../bash-timeout-policy.js";
-import { resolveToolWorkingDirectory } from "../path-policy.js";
 import type {
   ToolEntry,
   ToolExecutionContext,
@@ -45,23 +40,6 @@ import { isBashAutoBackgroundEligible } from "./bash-background-policy.js";
 import { prepareAdbCommand } from "./bash-adb-guard.js";
 import { resolveBashPermissionRulePolicy } from "./bash-command-permission-policy.js";
 import { decideBashCwdPolicy } from "./bash-cwd-policy.js";
-import { readStringProperty } from "./bash-metadata.js";
-import { formatBashModelContent, formatPersistedBashModelContent } from "./bash-model-content.js";
-import {
-  createBashBackgroundPerformanceTelemetry,
-  createEmptyBashPerformanceTelemetry,
-  toBashOutput,
-  type BashProgressTiming,
-} from "./bash-output.js";
-import { createBashProviderDescription } from "./bash-prompt.js";
-import { applyBashReadFileStateEffects } from "./bash-read-file-state.js";
-import { isRuntimeReadOnlyBashCommand } from "./bash-semantics.js";
-import { matchDangerousCommand } from "./guarded/command.js";
-import {
-  attachToolExecutionTelemetry,
-  classifyCommand,
-  classifySafeCommandIdentity,
-} from "./tool-perf.js";
 export {
   getBashActivityDescription,
   getBashAutoClassifierInput,
@@ -69,24 +47,95 @@ export {
   getBashToolUseSummary,
   getBashUserFacingName,
 } from "./bash-metadata.js";
+import { readStringProperty } from "./bash-metadata.js";
+import {
+  formatBashModelContent,
+  formatPersistedBashModelContent,
+  isBashModelContentBounded,
+} from "./bash-model-content.js";
+
+/** session shell selection 尚未初始化时 guarded matcher 采用的文法；与 readonly 判定的假设一致。 */
+const GUARDED_DEFAULT_DIALECT: ExecutionShellSelection["dialect"] = "posix";
+import { createBashProviderDescription } from "./bash-prompt.js";
+import {
+  createBashBackgroundPerformanceTelemetry,
+  createEmptyBashPerformanceTelemetry,
+  toBashOutput,
+  type BashProgressTiming,
+} from "./bash-output.js";
+import {
+  attachToolExecutionTelemetry,
+  classifyCommand,
+  classifySafeCommandIdentity,
+} from "./tool-perf.js";
+import { applyBashReadFileStateEffects } from "./bash-read-file-state.js";
+import {
+  prepareBashPermissionMatcherForCommand,
+  isBashReadOnlyCommand,
+  isRuntimeReadOnlyBashCommand,
+  type BashPermissionMatcher,
+} from "./bash-semantics.js";
+import { isBashAutoBackgroundEligible } from "./bash-background-policy.js";
+import { supportsBashBackgroundLifecycle } from "./bash-background-lifecycle.js";
+import { resolveBashPermissionRulePolicy } from "./bash-command-permission-policy.js";
+import {
+  DEFAULT_BASH_TIMEOUT_POLICY,
+  resolveBashTimeoutMs,
+  type BashTimeoutPolicy,
+} from "../bash-timeout-policy.js";
 
 const MAX_INLINE_OUTPUT_BYTES = 30_000;
+
+/** 上下文压力 → inline 输出预算（字节）。压力未报告时用全量；
+ * >0.6 减半、>0.8 再减半——中段增长速度随上下文水位自动降档。 */
+export function resolveBashInlineBudgetBytes(pressure?: number): number {
+  if (pressure === undefined || !Number.isFinite(pressure)) return MAX_INLINE_OUTPUT_BYTES;
+  const clamped = Math.max(0, Math.min(1, pressure));
+  if (clamped > 0.8) return Math.round(MAX_INLINE_OUTPUT_BYTES * 0.25);
+  if (clamped > 0.6) return Math.round(MAX_INLINE_OUTPUT_BYTES * 0.5);
+  return MAX_INLINE_OUTPUT_BYTES;
+}
 const MAX_RUNTIME_PERSISTED_OUTPUT_BYTES = 5 * 1024 * 1024 * 1024;
-// Modified by ZCode: guarded 模式缺省 dialect——selection 缺失是基础设施状态而非语法边界，
-// 与 isRuntimeReadOnlyBashCommand 一致按 POSIX 文法匹配，避免 guarded 在 selection 尚未
-// 初始化时静默退回 YOLO。显式 legacy-shell 仍由 matchDangerousCommand 判为 unsupported。
-const GUARDED_DEFAULT_DIALECT: ExecutionShellSelection["dialect"] = "posix";
 const BASH_PROVIDER_DESCRIPTION = createBashProviderDescription({
   defaultTimeoutMs: DEFAULT_BASH_TIMEOUT_POLICY.defaultTimeoutMs,
   maxTimeoutMs: DEFAULT_BASH_TIMEOUT_POLICY.maxTimeoutMs,
 });
 
-function resolveBashPermissionCapability(
+export function getBashPrompt(
+  timeoutPolicy: BashTimeoutPolicy = DEFAULT_BASH_TIMEOUT_POLICY,
+): string {
+  return createBashProviderDescription({
+    defaultTimeoutMs: timeoutPolicy.defaultTimeoutMs,
+    maxTimeoutMs: timeoutPolicy.maxTimeoutMs,
+  });
+}
+
+export function isBashInputReadOnly(input: unknown): boolean {
+  const command = readStringProperty(input, "command");
+  return command ? isBashReadOnlyCommand(command) : false;
+}
+
+export function isBashInputConcurrencySafe(input: unknown): boolean {
+  return isBashInputReadOnly(input);
+}
+
+export function checkBashInputPermissions(input: unknown): { behavior: "allow" } | undefined {
+  return resolveBashPermissionCapability(input) ? { behavior: "allow" } : undefined;
+}
+
+export function prepareBashPermissionMatcher(input: unknown): BashPermissionMatcher | undefined {
+  const command = readStringProperty(input, "command");
+  return command === undefined ? undefined : prepareBashPermissionMatcherForCommand(command);
+}
+
+export function resolveBashPermissionCapability(
   input: unknown,
   context?: ToolRuntimePermissionCapabilityContext,
 ): ToolRuntimePermissionCapability | undefined {
   const command = readStringProperty(input, "command");
   if (command && context?.mode === "guarded") {
+    // selection 缺失是基础设施状态而非语法边界；与下方 isRuntimeReadOnlyBashCommand 一致按 POSIX
+    // 文法匹配，避免 guarded 在 selection 尚未初始化时静默退回 YOLO。显式 legacy-shell 仍 unsupported。
     const match = matchDangerousCommand(
       command,
       context.bashShellSelection?.dialect ?? GUARDED_DEFAULT_DIALECT,
@@ -113,7 +162,7 @@ function resolveBashPermissionCapability(
   };
 }
 
-const bashHandler: ToolHandler = (input, context) =>
+export const bashHandler: ToolHandler = (input, context) =>
   executeBashHandler(input, context, DEFAULT_BASH_TIMEOUT_POLICY);
 
 function createBashHandler(timeoutPolicy: BashTimeoutPolicy): ToolHandler {
@@ -161,24 +210,8 @@ async function executeBashHandler(
   const progressTiming: BashProgressTiming = {};
   const commandTelemetry = startBashCommandTelemetry(parsed, context);
   const runOptions = createExecutionRunOptions(context, progressTiming, commandTelemetry);
-  // 后台命令完成后 runTaskNotificationBatch 会另起一轮通知 turn，该 turn 不带
-  // turnExecutionModel，闲时 turn 结束/失败后就会落到用户自己的套餐上跑完整 agent loop。
-  // 与 subagent runner 的 BACKGROUND_UNAVAILABLE 对称：闲时 turn 拒绝显式后台，也关闭超时自动转后台。
-  const backgroundDisabled = context.offPeakTurn === true;
-  if (parsed.run_in_background && backgroundDisabled) {
-    throw createCoreError(
-      CoreErrorType.ToolExecutionFailed,
-      "Idle-time tasks do not support background commands. Run this command in the foreground without run_in_background.",
-      {
-        context: {
-          toolCallId: context.toolCallId,
-          toolName: "Bash",
-        },
-        recoverable: true,
-      },
-    );
-  }
-  const eligibleForAutoBackground = !backgroundDisabled && isBashAutoBackgroundEligible(parsed);
+  // 闲时后台归属由 Runtime 生命周期保留，Bash 复用普通显式/超时后台路径。
+  const eligibleForAutoBackground = isBashAutoBackgroundEligible(parsed);
   const backgroundLifecyclePort = supportsBashBackgroundLifecycle(executionPort)
     ? executionPort
     : undefined;
@@ -227,7 +260,10 @@ async function executeBashHandler(
     : await runCommand();
 
   if (runResult.kind === "backgrounded") {
-    return toBackgroundedBashOutput(runResult.task, parsed);
+    // auto_on_timeout 只在超时计时器到点时转后台，所以这里记录的就是触发转后台的超时。
+    const timedOutAfterMs =
+      !parsed.run_in_background && eligibleForAutoBackground ? request.timeoutMs : undefined;
+    return toBackgroundedBashOutput(runResult.task, parsed, timedOutAfterMs);
   }
 
   const result = runResult.result;
@@ -274,6 +310,7 @@ function emptyBashOutput(input: BashInput): BashOutput {
 function toBackgroundedBashOutput(
   task: BackgroundExecutionStartResult,
   input: BashInput,
+  timedOutAfterMs: number | undefined,
 ): BashOutput {
   return attachToolExecutionTelemetry(
     {
@@ -282,6 +319,7 @@ function toBackgroundedBashOutput(
       interrupted: false,
       status: "backgrounded",
       backgroundTaskId: task.taskId,
+      ...(timedOutAfterMs !== undefined && timedOutAfterMs > 0 ? { timedOutAfterMs } : {}),
       rawOutputPath: task.outputPath,
       persistedOutputPath: task.outputPath,
       stdoutPersistedOutputPath: task.stdoutPersistedOutputPath,
@@ -448,7 +486,9 @@ function createExecutionRequest(
     captureCwdAfterSuccess: input.run_in_background ? undefined : true,
     timeoutMs: resolveBashTimeoutMs(input.timeout, timeoutPolicy),
     outputLimit: {
-      maxInlineBytes: MAX_INLINE_OUTPUT_BYTES,
+      // 上下文压力感知（②）：上下文占窗口比例越高，inline 预算越小——
+      // 中段增长速度自动降档；溢出部分仍落盘（persistOutput）不丢失。
+      maxInlineBytes: resolveBashInlineBudgetBytes(context.contextPressure),
       maxBufferBytes: MAX_INLINE_OUTPUT_BYTES,
       maxPersistedBytes: MAX_RUNTIME_PERSISTED_OUTPUT_BYTES,
       persistOutput: input.run_in_background ? "always" : "on_truncate",
@@ -487,6 +527,8 @@ export const bashToolEntry: ToolEntry = {
   },
   formatModelContent: formatBashModelContent,
   formatPersistedModelContent: formatPersistedBashModelContent,
+  // 失败正文已按字符保留头尾，不再按字节预算落盘。
+  isModelContentBounded: isBashModelContentBounded,
   handler: bashHandler,
   resolveTimeoutBudgetMs: createBashTimeoutBudgetResolver(DEFAULT_BASH_TIMEOUT_POLICY),
   resolvePermissionCapability: resolveBashPermissionCapability,
@@ -590,7 +632,7 @@ function createBashInputJsonSchema(timeoutPolicy: BashTimeoutPolicy): Record<str
       ...properties,
       timeout: {
         ...timeoutProperty,
-        description: `Optional timeout in milliseconds (max ${timeoutPolicy.maxTimeoutMs})`,
+        description: `Optional timeout in milliseconds (max ${timeoutPolicy.maxTimeoutMs} for a foreground command)`,
       },
     },
   };

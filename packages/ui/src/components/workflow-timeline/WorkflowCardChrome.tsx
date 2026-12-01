@@ -1,4 +1,3 @@
-// Modified by ZCode: F6 A-prime(task-22) —— 采用上游 3.15.1 版后做了代码级 reconcile(见 task-22 提交), Apache-2.0。
 import type { ReactNode } from "react";
 import { ChevronRightIcon, ListIcon, Maximize2Icon, Workflow } from "lucide-react";
 import type { WorkflowRunState } from "@zcode/shared/zcode-protocol-v4";
@@ -67,7 +66,7 @@ export function WorkflowRunStatus({
    * 带 `stopReason` 的来源对象（投影 run / 联接摘要）：`stopped` 时原因词跟在状态词后。
    * 按结构读，不绑死某个协议类型。
    *
-   * `resumable` 是状态位，跟着 run 从 CLI 过来，
+   * `resumable` 是**状态位**，跟着 run 从 CLI 过来，
    * 在场即为 true 时在原因词之后再加一个词。UI 绝不按 status 推导它——「已停止」并不蕴含可恢复。
    */
   run?:
@@ -86,7 +85,7 @@ export function WorkflowRunStatus({
         aria-hidden
         className={cn("wf-lamp size-2 shrink-0 rounded-full", RUN_STATUS_DOT[effectiveStatus])}
       />
-      {/* 状态词按值换：旧词退场新词进场。 */}
+      {/* 状态词按值换：旧词退场新词进场（追记「悬停与运动」的 Kind 一节）。 */}
       <span
         className={cn("wf-swap text-ui-sm", RUN_STATUS_TEXT[effectiveStatus])}
         data-testid={testId}
@@ -171,7 +170,7 @@ export function WorkflowCardHeader({
     });
   return (
     <div
-      className="flex min-w-0 items-center gap-2 text-ui-base"
+      className="flex min-w-0 flex-wrap items-center gap-2 text-ui-base"
       data-testid="workflow-card-header"
     >
       {WORKFLOW_CARD_ICON}
@@ -185,7 +184,8 @@ export function WorkflowCardHeader({
       </span>
       <span
         // 名称是 UI 文本；工具摘要与取消等状态共用的卡片表头都要经过同一修正。
-        className="min-w-0 flex-1 truncate text-foreground-subtle"
+        // 手机分享页的状态簇曾把名称挤到 0 宽；名称保留最小宽度，空间不足时状态整组换行。
+        className="min-w-20 flex-1 truncate text-foreground-subtle"
         data-testid="workflow-card-name"
         title={name}
       >
@@ -194,8 +194,8 @@ export function WorkflowCardHeader({
       {/* 右簇可压缩，簇里只有细节串会让位：芯片、状态与按钮都是 shrink-0（Button 基类自带），
           细节串 min-w-0 + truncate，于是负空间全落在它身上，Configure / Stop / ⤢ 留在卡内。
           簇上的 min-w-0 是必需的，别当成冗余删掉：flex item 的 automatic minimum size 等于
-          min-content，而 truncate 的 white-space:nowrap 让细节串的 min-content 就是整串字宽
-          —— overflow:hidden 与子元素的 min-w-0 都不会把它算小。不写簇的 min-w-0，簇的地板
+          min-content，而 truncate 的 `white-space:nowrap` 让细节串的 min-content 就是整串字宽
+          ——`overflow:hidden` 与子元素的 min-w-0 都不会把它算小。不写簇的 min-w-0，簇的地板
           就是「整串细节 + 按钮」，它一个像素都不会缩，按钮照样被顶出卡外（本次修复的起因）。
           浏览器实测（本仓 1280x800 Chromium，卡宽逐档收窄，实测脚本在 .local/reports/upstream/deep-dive-3.14.3/overflow-harness/ 下）：
           修复前零溢出的下限是 480px（440px 时两个按钮一起右移 17px）；修复后 220px 仍零溢出，

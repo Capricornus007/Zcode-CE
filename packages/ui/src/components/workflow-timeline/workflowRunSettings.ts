@@ -131,7 +131,7 @@ function normalizedBound(
 }
 
 /**
- * Apply 发什么：只发改过的那几项（工具的同一条三态：省略 = 沿用）。模型按规范串比较——
+ * Apply 发什么：只发**改过的**那几项（工具的同一条三态：省略 = 沿用）。模型按规范串比较——
  * 只改思考档也算改了模型；回到会话模型发 `null`。界等于默认发 `null`（解除本 run 自己的界）。
  * 两项都没变 → undefined（Apply 禁用）。
  */
@@ -156,7 +156,7 @@ export function clampWorkflowRunSettingsBound(value: number): number {
 }
 
 /**
- * 只动了并发上限（`null` = 解除本 run 自己的界，也算）。判据是载荷里只有这一个键——
+ * 只动了并发上限（`null` = 解除本 run 自己的界，也算）。判据是载荷里**只有**这一个键——
  * 与 agent 侧的路由同一条：那里也只认这一种载荷，多一个字段就走原来的修订。
  */
 function isConcurrencyOnlyChange(change: WorkflowRunSettingsChange | undefined): boolean {
@@ -170,7 +170,7 @@ function isConcurrencyOnlyChange(change: WorkflowRunSettingsChange | undefined):
  * 什么都还没改 → undefined（不念后果句）：Apply 禁用，没有后果可说。原先这里按 run 状态兜一句，
  * running 就念「将停止当前运行」——可只改并发恰恰不会停，改动之前替它下结论总有一项说错。
  *
- * 例外一条：正在跑的 run 只改并发上限时，这次修订就地生效——不停这次 run、不另起一次
+ * 例外一条：**正在跑**的 run 只改并发上限时，这次修订就地生效——不停这次 run、不另起一次
  * （docs/dynamic-workflow/concurrency.md）。这是原来那句「将停止当前运行」唯一会说错话的场景，
  * 所以只在这一格换词。`pending` 不算在内：它的引擎可能还没建起来，就地设不上就照旧退回一次
  * 真正的修订，那时原句仍然是对的。

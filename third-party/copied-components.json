@@ -382,8 +382,7 @@
     "modifiedFiles": [
       "packages/services/src/bots/botsService.ts",
       "packages/services/src/bots/feishuChannelRuntime.ts",
-      "packages/services/src/bots/providers/feishuProvider.ts",
-      "packages/services/src/bots/telegramChannelRuntime.ts"
+      "packages/services/src/bots/providers/feishuProvider.ts"
     ]
   },
   {

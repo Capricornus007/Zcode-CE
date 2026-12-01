@@ -1,16 +1,4 @@
-// Modified by ZCode: F2 提取带入的 F5 域类型占位 -- plugin-ui UI 侧(F5)未搬, 此处内联结构等价类型;
-// F5 搬运 packages/ui/src/plugin-ui/ 后换回 import type { PluginUiRowPinResolver } from ./plugin-ui/index.js
-interface PluginUiRowDisposition {
-  key: string;
-  superseded: boolean;
-  autoExpand: boolean;
-  forcedInline: boolean;
-}
-interface PluginUiRowPinContext {
-  disposition?: PluginUiRowDisposition;
-  manualPinned?: boolean;
-}
-type PluginUiRowPinResolver = (toolCallId: string) => PluginUiRowPinContext | undefined;
+import type { PluginUiRowPinResolver } from "@/plugin-ui/index.js";
 import type { BotTopicPreparation } from "@zcode/shared";
 import type {
   AssistantTextRow,
@@ -57,7 +45,7 @@ export interface ConversationTurnRenderUnit extends HighspeedOutputFooterMark {
   latestAssistantTextRow?: AssistantTextRow;
   /** 同一 product turn 内 user/assistant 的可见交错顺序；相邻工作行保持成组。 */
   flowItems: ConversationTurnFlowItem[];
-  /** 原始输入与每条 accepted guide 分别对应一个独立视觉工作段。 */
+  /** 原始输入一段；同一 drain 边界取出的 guide 共用首条开启的一段，段首来自 header.workSegments。 */
   workSegments?: ConversationTurnWorkSegment[];
   renderRows: ConversationRow[];
   isLastTurn: boolean;

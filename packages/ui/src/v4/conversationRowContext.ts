@@ -1,7 +1,6 @@
 // v4 行渲染上下文（ai-elements / ToolCallBlocks 回接所需的宿主注入面）。
 // 注入模式对齐 PermissionDialog（store 耦合剥离）：展示组件不自取 store，
 // theme / codePreviewSettings 在宿主（SessionPane）处取，向下走稳定 props。
-// Modified by ZCode: F2/F4 提取: 采用上游 3.15.1 版并删除 F6 域字段 workflowFillGraphByRunId(F6 判别轮恢复)。
 import type { CodePreviewSettings } from "@/lib/codePreviewSettings.js";
 import type { CodeViewerSource } from "@/lib/codeViewer.js";
 import type { AssistantPreviewCardsAutoOpenRequest } from "@/lib/assistantPreviewCards.js";
@@ -10,6 +9,7 @@ import type { MessageFileLinkTarget } from "@/components/ai-elements/message.js"
 import type { WorkflowCausalityGraphData } from "@/components/workflow-graph/types.js";
 import type { WorkflowRunSettingsChange } from "@/components/workflow-timeline/workflowRunSettings.js";
 import type { WorkflowDraftPosition, WorkflowRunCardSummary } from "@/ToolCallBlocks/shared.js";
+import type { WorkflowFillGraph } from "@/v4/workflowRunCardJoin.js";
 import type { Theme } from "@/useTheme.js";
 import type { ModelSelectionView } from "@zcode/services";
 import type { ZCodeWorkflowsForRunCandidate } from "@zcode/shared";
@@ -99,7 +99,7 @@ export interface ConversationRowRenderContext {
    * 「脚本顶层返回值」的同名词。
    *
    * 与 `onOpenWorkflowRun` 同构：行只发意图（哪个 run 的哪个产物），会话与 workspace 身份
-   * 由宿主补齐。不带版本号——chip 的语义是「让我看这个产物」，落点恒为最新版。
+   * 由宿主补齐。**不带版本号**——chip 的语义是「让我看这个产物」，落点恒为最新版。
    */
   onOpenWorkflowArtifact?: (request: OpenWorkflowArtifactSideTabRequest) => void;
   /**
@@ -128,7 +128,7 @@ export interface ConversationRowRenderContext {
   /**
    * 完成卡的「保存」/「再次运行」（docs/dynamic-workflow/transcript-and-notifications.md
    * 「Saving the run, and running it again」）：把 GUI 写好的那条用户消息发进本会话，交给 ZCode
-   * 去提炼保存。与 Resume 同两道门（只读、灰度）且同一个供给点——写文件与起引擎都属于
+   * 去提炼保存。与 Resume 同两道门（只读、灰度）且**同一个供给点**——写文件与起引擎都属于
    * 「Resume 被收走的地方一并收走」。缺席即卡上只剩「已保存」芯片那条事实。
    */
   onSendWorkflowSaveRequest?: (text: string) => Promise<void>;
@@ -168,7 +168,7 @@ export interface ConversationRowRenderContext {
    */
   workflowRunByRunId?: ReadonlyMap<string, WorkflowRunCardSummary>;
   /**
-   * runId → 该 run 当前停驻的 qid 集合，由宿主从活投影（不掺 journal 兜底）建立
+   * runId → 该 run 当前停驻的 qid 集合，由宿主从**活投影**（不掺 journal 兜底）建立
    * （`workflowRunCardJoin.buildWorkflowRunPendingQuestionsByRunId`）。Workflow 通知 manifest
    * 的升级条目据此做 Waiting→Answered 翻转：键在场 ⟺ run 在活投影里，值含 qid = Waiting、
    * 不含 = Answered、整键缺席 = run 不在场（中性 Question）。
@@ -180,6 +180,11 @@ export interface ConversationRowRenderContext {
    * 直接启动轮上，都按 run 的发起 toolCallId 到这张表取图。
    */
   workflowGraphByToolCallId?: ReadonlyMap<string, WorkflowCausalityGraphData>;
+  /**
+   * runId → 最新一次成功补全的有效脚本图（`workflowRunCardJoin.buildWorkflowFillGraphByRunId`）：补全之后
+   * run 卡与侧板取它，而不是发起行的图（docs/dynamic-workflow/presentation.md「Holes on the timeline」）。
+   */
+  workflowFillGraphByRunId?: ReadonlyMap<string, WorkflowFillGraph>;
   /**
    * CreateWorkflow / AmendWorkflow 行 → 草稿位置（稿号、是否已被替代），由宿主从行窗口一遍建立
    * （`workflowDraftJoin.buildWorkflowDraftByToolCallId`）。编译反馈行据此写「第 n 稿」并决定空环灯的

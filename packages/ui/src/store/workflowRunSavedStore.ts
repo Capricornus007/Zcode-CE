@@ -13,7 +13,7 @@ import type {
 import { logger } from "@/logger.js";
 
 /**
- * `unsupported` 是能力而不是错误：老 agent 根本没有这个方法（JSON-RPC -32601），
+ * `unsupported` 是**能力**而不是错误：老 agent 根本没有这个方法（JSON-RPC -32601），
  * 卡片据此只留「让 ZCode 帮我提炼保存」那条路。其余失败都按 `error` 处理——查不出来不等于没保存，
  * 所以卡片此时既不画芯片也不画「再次运行」，但「保存」照常可点。
  */
@@ -66,7 +66,7 @@ export const useWorkflowRunSavedStore = create<WorkflowRunSavedStoreState>((set,
     set((state) => ({
       byKey: { ...state.byKey, [key]: { ...state.byKey[key], status: "loading" } },
     }));
-    // 发出那一刻的代：作废发生在飞行途中时，回来的答案是作废之前的事实，丢掉它，
+    // 发出那一刻的代：作废发生在飞行途中时，回来的答案是作废**之前**的事实，丢掉它，
     // 让下一次渲染按新代重查（否则中枢刚删掉的那份会被一个迟到的回答写回卡上）。
     const issuedAt = get().generation;
     const request = loader()

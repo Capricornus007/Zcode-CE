@@ -1,4 +1,3 @@
-// Modified by ZCode: 搬自上游 zai-org/ZCode aac47556 (Apache-2.0)；按本仓 docs/development/copy-and-format.md §3 去掉注释里的 markdown 强调，其余与上游一致。
 // ============================================================
 // workflowRuns 归约里的自适应并发部分
 // ============================================================
@@ -20,7 +19,7 @@ const CONCURRENCY_IDLE_RESET_REASON = "idle_reset";
  *
  * `ceiling` 是默认并发 D（dynamic-workflow 并发规约「Protocol state」）：`run-started` 已把它
  * 记在 `run.concurrencyCeiling` 上时一律取那一个。共享桶的自动增长可以到 2D、被抬高的 run 还能更高，
- * 所以「见过的最大 previous / next」早已不是 D——它只是老 CLI（不发 `concurrencyCeiling`）时的
+ * 所以「见过的最大 previous / next」早已不是 D——它只是**老 CLI**（不发 `concurrencyCeiling`）时的
  * 退路：那时桶从天花板起步、只降不升，最大值恰好就是天花板。`cooldownMs` 只在带 Retry-After 的
  * 限流上在场；`idle_reset` 清掉它。`next` 读不动（缺席 / 非正整数）时整条只抬水位：没有 cap 就没有
  * 可显示的东西。
@@ -61,7 +60,7 @@ export function reduceConcurrencyChanged(
  * 早于「默认并发」这个概念，为兼容旧端保留）。D 是进程事实，不是引擎事实，所以它由 CLI 拼进
  * 载荷，与 `resumedFrom` 同一先例。
  *
- * 只在 `maxConcurrency ≠ D` 时记——高于或低于都记：D 是起点不是上限，用户可以把一个 run 调得
+ * 只在 `maxConcurrency ≠ D` 时记——**高于或低于**都记：D 是起点不是上限，用户可以把一个 run 调得
  * 比默认更并行。跑在默认上的 run 与从前逐字节相同，一个键都不多。老 CLI 不发 `concurrencyCeiling`，
  * 读不出 D 就无从判断这个 run 有没有自己的界——什么都不改。
  *
@@ -108,7 +107,7 @@ export function reduceRunStartedConcurrency(
  * `run.concurrencyCeiling` 上了，所以这条事件比 `run-started` 多一层退路；两个都没有才无从判断
  * 这个数是不是默认，什么都不改。`caps` 读不动同理。
  *
- * 调回 D 要把 `limit` 摘掉而不是写成 D：跑在默认上的 run 按协议没有自己的界。摘完若共享桶
+ * 调回 D 要把 `limit` **摘掉**而不是写成 D：跑在默认上的 run 按协议没有自己的界。摘完若共享桶
  * 那一侧也无话可说（cap 不低于 D、不在冷却——长到 D 之上的 cap 对一个默认 run 同样无话可说，
  * 读数是 `min(cap, D)`），整个 `concurrency` 键随之缺席——与一个从没调过界的 run 逐字节相同。
  * 本来就没有 `limit` 时一个字不动（幂等的支点）。

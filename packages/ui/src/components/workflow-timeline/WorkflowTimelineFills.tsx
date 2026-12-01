@@ -71,7 +71,7 @@ function focusVisible(target: EventTarget): boolean {
 }
 
 /**
- * 哪一个框此刻该画（卡与侧板共用）：挂在根上的委托只认头——`data-fill-head` 的元素（卡上的头、
+ * 哪一个框此刻该画（卡与侧板共用）：挂在根上的委托只认**头**——`data-fill-head` 的元素（卡上的头、
  * 侧板的标题行、无阶段补全的笔标）。指针在上面，或 focus-visible 的焦点在上面（站头按钮里带笔标的
  * 也算）。只认 focus-visible：点头开侧板时焦点留在头上，不该让框一直亮着。`enabled` 为假时不挂委托。
  */

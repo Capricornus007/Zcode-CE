@@ -12,7 +12,7 @@ import type {
   StableForkGoalBoundaryMetadata,
   TraceContext,
 } from "@zcode/contracts";
-import type { ZCodeAutomationBotDeliveryTarget } from "@zcode/shared";
+import type { DynamicWorkflowMode, ZCodeAutomationBotDeliveryTarget } from "@zcode/shared";
 import type {
   CommandAck,
   CommandEnvelope,
@@ -39,11 +39,17 @@ export interface V4CommandLogger {
 
 export type V4QueueItemCommand = QueueItem;
 
+/** 单轮执行材料的协议原形。 */
+export type V4TurnExecution = NonNullable<CommandPayloadMap["sendText"]["modelExecution"]>;
+
 /**
- * Modified by ZCode:X1/F2。队列项的单轮执行材料（协议原形）。加速卡的 Selection 已随
- * QueueItem.modelSelection 进入投影，这里只暂存不可投影的动态凭据，提升时再冻结成 ModelExecutionContext。
+ * Highspeed 队列项的临时执行包。QueueItem.modelSelection 只保存普通提交模型；
+ * 加速 Selection 必须与动态凭据一起驻留内存，提升时再冻结进本轮。
  */
-export type V4QueuedTurnExecution = NonNullable<CommandPayloadMap["sendText"]["modelExecution"]>;
+export interface V4QueuedTurnExecution {
+  modelSelection: NonNullable<CommandPayloadMap["sendText"]["modelSelection"]>;
+  modelExecution: V4TurnExecution;
+}
 
 export type V4StableForkTargetResolution =
   | {
@@ -96,7 +102,7 @@ export interface V4CommandCoreHost {
   /** guide eligibility：只阻止已有 ordinary queue；已有 guide 仍允许继续按 FIFO admission。 */
   hasQueuedDelivery?(sessionId: string, delivery: "guide" | "queue"): boolean;
   getQueueLength?(sessionId: string): number;
-  // Modified by ZCode:X1/F2。Highspeed queue 的执行材料含凭据，只允许驻留内存，禁止进入 queue event/snapshot。
+  /** Highspeed queue 的执行材料含凭据，只允许驻留内存，禁止进入 queue event/snapshot。 */
   retainQueuedTurnExecution?(
     sessionId: string,
     sourceCommandId: string,
@@ -108,16 +114,15 @@ export interface V4CommandCoreHost {
   ): V4QueuedTurnExecution | undefined;
   deleteQueuedTurnExecution?(sessionId: string, sourceCommandId: string): void;
   clearQueuedTurnExecutions?(sessionId: string): void;
+  /** timeline/child 这类无 user message 的成功副作用持久化查重事实。 */
   /**
-   * 切模型复位队列授权位（spec 130 §4.6）的判据读侧：投影里的 queue.autoDrain + pauseReason。
-   * 无投影 → null（调用方按「不复位」处理）。数据源 = v4 投影，与 getInputRoutingMode 同一条
-   * 「命令层读投影」通路，不新建第二份状态。
+   * CE 线增量：切模型复位队列授权位（spec 130 §4.6）的判据读侧：投影里的 queue.autoDrain +
+   * pauseReason。无投影 → null（调用方按「不复位」处理）。
    */
   getQueueAutoDrainState?(
     sessionId: string,
   ): { autoDrain: boolean; pauseReason?: "stopped" | "manual" | "error" } | null;
-  /** timeline/child 这类无 user message 的成功副作用持久化查重事实。 */
-  recordPersistentCommandFact?(
+    recordPersistentCommandFact?(
     sessionId: string,
     source: "timeline" | "child",
     ack: CommandAck,
@@ -214,6 +219,24 @@ export interface V4CommandCoreHost {
       feedback: "like" | "dislike" | null;
     },
   ): Promise<void>;
+  /** Highspeed 完成态统计先更新 user transcript metadata，再发布同一 entity 的投影事件。 */
+  setHighspeedMetrics?(
+    sessionId: string,
+    input: {
+      entityId: string;
+      messageId: string;
+      metrics: {
+        regularTps: number;
+        outputTokens: number;
+        durationMs: number;
+        highspeedTps: number;
+        savedDurationMs: number;
+        modelDurationMs?: number;
+        toolDurationMs?: number;
+        otherDurationMs?: number;
+      };
+    },
+  ): Promise<void>;
   /**
    * 交互应答登记表（v4 原生基础设施，非过渡钩子）：interaction-broker 发起
    * 反向请求（permission/AskUserQuestion）时注册 deferred，resolveInteraction 命令
@@ -244,11 +267,12 @@ export interface V4CommandCoreHost {
    */
   afterLegacyStateMutation?(record: V4SessionRecordView, reason: string): Promise<void>;
   /**
-   * 会话关闭（deleteSession 的执行面：退订事件 → app.close → 注册表摘除 → gateway 清通道）。
+   * 会话删除（deleteSession 的执行面：软删除持久化 → 退订事件 → app.close → 注册表摘除 →
+   * gateway 清通道）。
    * 过渡形态：会话注册表现归旧协议宿主，binder 内联实现（顺序对齐旧 closeSession op，
    * 见 zcode-protocol/server-operations.ts）；v4 自持会话注册表后收编为原生实现。
    */
-  closeSession?(sessionId: string): Promise<void>;
+  deleteSession?(sessionId: string): Promise<void>;
   /**
    * 会话记录创建（createSession 的执行面：record 建立/事件接线/模型 catalog 同步/
    * 失败清理，全部与旧协议宿主纠缠）。binder 实现调旧 createSession op；
@@ -259,6 +283,7 @@ export interface V4CommandCoreHost {
     /** X16：会话附加目录，随 record/runtime 创建一次性生效。 */
     additionalDirectories?: CommandPayloadMap["createSession"]["additionalDirectories"];
     workspaceId: string;
+    permissionScope?: "session";
     mcpServers?: CommandPayloadMap["createSession"]["mcpServers"];
     /** host 判定的 Off-Peak 工具面门禁；缺省不注册工具。 */
     offPeakToolEnabled?: boolean;
@@ -267,6 +292,8 @@ export interface V4CommandCoreHost {
      * 缺省回落到进程级 workspace 结论，仍是 fail-closed。
      */
     dynamicWorkflowEnabled?: boolean;
+    /** 与布尔同行的灰度 mode（launch.md「On demand: activation」）；缺省按 alwaysOn。 */
+    dynamicWorkflowMode?: DynamicWorkflowMode;
   }): Promise<{ sessionId: string }>;
   /** 从父会话稳定落盘边界创建隐藏 selection_side_chat child。 */
   createSelectionSideSession?(

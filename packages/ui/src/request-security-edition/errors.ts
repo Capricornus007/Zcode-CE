@@ -53,3 +53,15 @@ export const requestVerificationErrorAttribution = {};
 export const requestVerificationClaimFailureMessageId = "manual_claim_failure_captcha";
 
 export const additionalRequestModalSelectors: readonly string[] = [];
+
+export function resolveRequestSecurityErrorMessageId(_error: {
+  code?: string;
+  message?: string;
+}): string | undefined {
+  return undefined;
+}
+export function isRequestVerificationConfigNetworkError(
+  _error: { code?: string; message?: string } | null | undefined,
+): boolean {
+  return false;
+}

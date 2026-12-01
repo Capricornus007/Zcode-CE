@@ -50,7 +50,6 @@ export const ToolReferenceContentSchema = z
   })
   .strict();
 export type ModelToolReferenceContentBlock = z.infer<typeof ToolReferenceContentSchema>;
-
 export const PersistedToolSearchContentSchema = z
   .array(
     z.union([
@@ -59,7 +58,6 @@ export const PersistedToolSearchContentSchema = z
     ]),
   )
   .min(1);
-
 export const ToolSearchInputSchema = z.object({
   query: z
     .string()
@@ -77,7 +75,6 @@ export const ToolSearchOutputSchema = z.object({
   query: z.string(),
   total_deferred_tools: z.number(),
 });
-
 export const ToolSearchInputJsonSchema = {
   ...toToolJsonSchema(ToolSearchInputSchema),
   // 转换器会把带默认值的字段视为可选；模型侧要求显式传入，执行侧仍先补默认值。

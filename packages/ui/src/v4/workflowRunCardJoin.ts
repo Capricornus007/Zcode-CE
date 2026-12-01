@@ -1,5 +1,5 @@
 import { workflowRunStepCounts, type WorkflowRunState } from "@zcode/shared/zcode-protocol-v4";
-import type { ConversationRow } from "@zcode/shared/zcode-protocol-v4";
+import type { ConversationRow, ConversationRowsPartition } from "@zcode/shared/zcode-protocol-v4";
 import {
   ZCODE_WORKFLOWS_FOR_RUN_MAX_CANDIDATES,
   type ZCodeWorkflowsForRunCandidate,
@@ -7,7 +7,12 @@ import {
 import type { WorkflowCausalityGraphData } from "@/components/workflow-graph/types.js";
 import type { WorkflowRunCardSummary } from "@/ToolCallBlocks/shared.js";
 import { readWorkflowHoleTarget } from "@/ToolCallBlocks/renderers/createWorkflowHoleInput.js";
-import { isFillWorkflowHoleToolCall } from "@/lib/workflowToolNames.js";
+import { memoizeByRows } from "@/v4/conversationProjectionStore.js";
+import {
+  isFillWorkflowHoleToolCall,
+  isCreateWorkflowToolCall,
+  isAmendWorkflowToolCall,
+} from "@/lib/workflowToolNames.js";
 
 /**
  * 工具卡 → dwf run 的联接（docs/dynamic-workflow/presentation.md「The tool row」）。
@@ -48,7 +53,7 @@ export function buildWorkflowRunByToolCallId(
 /**
  * runId 键的联接表（run 态紧凑可点卡）。
  *
- * ResumeWorkflowRun 的工具行按 toolCallId 永远查不到 run——投影里 run.toolCallId 跨
+ * ResumeWorkflowRun 的工具行按 toolCallId **永远查不到** run——投影里 run.toolCallId 跨
  * resume 沿用原始 CreateWorkflow 行（「详情页 join 不断链」的刻意语义，勿改）；而 resume 行
  * 的 display 载荷带着 runId（≡ backgroundTaskId ≡ workId），按 runId 联接同一份投影即可。
  * 侧栏 run tab 的身份也是 runId 键，从 resume 行或原始 create 行打开命中同一个 tab。
@@ -112,7 +117,7 @@ export function buildWorkflowRunPendingQuestionsByRunId(
 }
 
 /**
- * 一行上挂着的「发起图」：图是 run 的属性，
+ * 一行上挂着的「发起图」：图是 **run** 的属性，
  * 按发起该 run 的 toolCallId 找，不问它挂在哪种行上——
  * - CreateWorkflow 工具行：`display.kind === "create_workflow"` 的 `causalityGraph`；
  * - 中枢直接启动没有工具行：图挂在启动轮 turnHeader / userInput 行
@@ -165,7 +170,7 @@ export function buildWorkflowGraphByToolCallId(
 
 /**
  * runId → 最新一次成功补全的 display（docs/dynamic-workflow/presentation.md「Holes on the timeline」的
- * 「The model」）：`FillWorkflowHole` 行的输出是 `CreateWorkflowOutput`，它的 `causalityGraph` 是有效脚本
+ * 「The model」）：`FillWorkflowHole` 行的输出是 `CreateWorkflowOutput`，它的 `causalityGraph` 是**有效脚本**
  * 的图——留白的体已经站在留白的位置上。卡与侧板取「run id 是自己的、最新的那份 display」：补全之后是
  * 补全行的，之前是发起行的。行窗口按序一遍，后来的覆盖先来的；只认成功且编过的行（编不过的补全什么
  * 都没接进 run，它的图不是这条 run 的）。名字从 display 的 `fill` 块带出（补全后的留白在图上没有落点；
@@ -262,7 +267,7 @@ export function resolveWorkflowRunGraph(
  * 「Which workflow a run is saved as」）：行窗口里成功的 `SaveWorkflow` 行，按它入参认领的
  * `run_id` 归到那条 run 名下。
  *
- * 这是候选而不是结论：行只说「模型当时存了这个名字」，文件还在不在、是不是那一份，由
+ * 这是**候选**而不是结论：行只说「模型当时存了这个名字」，文件还在不在、是不是那一份，由
  * agent 侧的 `workflows/forRun` 再解析一遍。所以这里不读 output，也不判断成败之外的任何东西——
  * `status === "success"` 之外的行（编译失败、被拒、还在流式）本来就没有写成文件。
  *
@@ -302,4 +307,51 @@ export function buildWorkflowSaveCandidatesByRunId(
     byRunId.set(found.runId, list);
   }
   return byRunId;
+}
+
+/**
+ * Bug 根因：SessionPane 每次 snapshot 变化（流式时每帧）都调用 selectWorkflowJoinRows。按名识别对每个
+ * 工具行跑多次正则归一，约 8000 行的会话每帧要花约 1ms，且随历史长度增长。协议行不可变，内容变化
+ * 一定产生新对象，所以按行对象缓存判定结果不需要失效逻辑；WeakMap 也不会延长行的寿命。
+ * 分区后尾段每帧都要重新过滤，这一层缓存让尾段里未变的工具行也不必重复做正则归一。
+ */
+const workflowJoinToolRowVerdicts = new WeakMap<ConversationRow, boolean>();
+
+function isWorkflowJoinToolRow(row: Extract<ConversationRow, { kind: "toolCall" }>): boolean {
+  const cached = workflowJoinToolRowVerdicts.get(row);
+  if (cached !== undefined) return cached;
+  const verdict =
+    row.display?.kind === "create_workflow" ||
+    isCreateWorkflowToolCall(row) ||
+    isAmendWorkflowToolCall(row) ||
+    isFillWorkflowHoleToolCall(row) ||
+    row.toolName === "SaveWorkflow";
+  workflowJoinToolRowVerdicts.set(row, verdict);
+  return verdict;
+}
+
+/** 普通消息帧不影响 Workflow 联接；保留相关原始行，由调用方浅比较后复用依赖。 */
+export function selectWorkflowJoinRows(
+  rows: readonly ConversationRow[] | undefined,
+): ConversationRow[] {
+  return (rows ?? []).filter((row) => {
+    if (row.kind === "turnHeader" || row.kind === "userInput")
+      return row.workflowLaunch !== undefined;
+    return row.kind === "toolCall" && isWorkflowJoinToolRow(row);
+  });
+}
+
+const workflowJoinRowsByRows = memoizeByRows(selectWorkflowJoinRows);
+
+/**
+ * 与 selectWorkflowJoinRows(history ++ tail) 结果相同；历史段结果按引用缓存，每帧只过滤尾轮。
+ * 尾轮没有相关行时直接返回历史段数组，调用方的浅比较也不必逐项比较。
+ */
+export function selectWorkflowJoinRowsInPartition(
+  partition: ConversationRowsPartition | null,
+): ConversationRow[] {
+  if (!partition) return [];
+  const history = workflowJoinRowsByRows(partition.history);
+  const tail = workflowJoinRowsByRows(partition.tail);
+  return tail.length === 0 ? history : [...history, ...tail];
 }

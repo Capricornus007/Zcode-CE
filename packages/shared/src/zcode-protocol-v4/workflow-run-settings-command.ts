@@ -1,4 +1,3 @@
-// Modified by ZCode: 搬自上游 zai-org/ZCode aac47556 (Apache-2.0)；按本仓 docs/development/copy-and-format.md §3 去掉注释里的 markdown 强调，其余与上游一致。
 // ============================================================
 // amendWorkflowRunSettings：从 GUI 改一个 run 的两项设置
 // ============================================================
@@ -29,7 +28,7 @@ export const amendWorkflowRunSettingsPayloadSchema = z.object({
 export type AmendWorkflowRunSettingsPayload = z.infer<typeof amendWorkflowRunSettingsPayloadSchema>;
 
 /**
- * accepted ACK 的结果。`runId` / `toolCallId` 指新 run（toolCallId = `settings-<uuid>`，
+ * accepted ACK 的结果。`runId` / `toolCallId` 指**新** run（toolCallId = `settings-<uuid>`，
  * 联接设置轮的 run 卡与详情页）；`supersededRunId` 只在旧 run 仍在飞、被这次调整停下时在场。
  */
 export const amendWorkflowRunSettingsResultSchema = z.object({

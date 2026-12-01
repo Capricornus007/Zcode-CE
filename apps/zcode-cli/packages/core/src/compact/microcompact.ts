@@ -11,6 +11,13 @@ import { estimateMessageTokens } from "./manual.js";
 
 export const MICROCOMPACT_CLEARED_TOOL_RESULT_PREFIX = "[Old tool result content cleared]";
 export const MICROCOMPACT_CLEARED_TOOL_RESULT_MESSAGE = "[Old tool result content cleared]";
+/** v2 锚点存根前缀：带工具名+定位线索+输出首行，被清内容可精确重取（见 buildClearedToolResultContent）。 */
+export const MICROCOMPACT_CLEARED_TOOL_RESULT_ANCHORED_PREFIX = "[Old tool result cleared ·";
+/** 摘录型存根的默认工具集：重跑也不保证同样结果的输出（命令执行），清除时保留
+ * 首尾摘录——排盘/计算类数据丢了就真丢了，与「可重取」的 Read 类分级对待。 */
+export const DEFAULT_PRESERVED_EXCERPT_TOOL_NAMES = ["Bash"] as const;
+/** 锚点存根长度上界（生成侧拼接各段后不超过此值；判定侧用它防回声 spoof）。 */
+export const MICROCOMPACT_CLEARED_STUB_MAX_CHARS = 1_200;
 export const DEFAULT_MICROCOMPACT_KEEP_RECENT_TOOL_RESULTS = 5;
 const DEFAULT_MICROCOMPACT_IDLE_THRESHOLD_MINUTES = 60;
 export const DEFAULT_MICROCOMPACT_MIN_TOKEN_SAVINGS = 256;
@@ -34,6 +41,8 @@ export interface LocalMicrocompactPolicyConfig {
   idleThresholdMinutes?: number;
   keepRecentToolResults?: number;
   compactableToolNames?: readonly string[];
+  /** 摘录型存根工具集（默认 Bash）：清除时保留首尾摘录。 */
+  preservedExcerptToolNames?: readonly string[];
   clearErrorResults?: boolean;
   minTokenSavings?: number;
 }
@@ -75,6 +84,13 @@ interface ToolResultCandidate {
 }
 
 export function buildDefaultMicrocompactThreshold(autoCompactThreshold: number): number {
+  // 测试/诊断旋钮（BASH_MAX_OUTPUT_LENGTH 同款惯例）：显式设置时直接采用，
+  // 便于在短会话上验证微压缩行为；下界 1000 防误设导致每步都清。
+  const envThreshold = Number.parseInt(
+    process.env.ZCODE_MICROCOMPACT_THRESHOLD_TOKENS?.trim() ?? "",
+    10,
+  );
+  if (Number.isFinite(envThreshold) && envThreshold >= 1000) return envThreshold;
   const ratioThreshold = Math.floor(autoCompactThreshold * DEFAULT_MICROCOMPACT_THRESHOLD_RATIO);
   const bufferThreshold = autoCompactThreshold - DEFAULT_MICROCOMPACT_THRESHOLD_BUFFER_TOKENS;
   return Math.max(0, Math.min(ratioThreshold, bufferThreshold));
@@ -119,6 +135,9 @@ export function maybeLocalMicrocompactMessages<T extends LocalMicrocompactMessag
     config,
     input.resolveToolResultName,
   );
+  const preservedExcerptTools = new Set(
+    config.preservedExcerptToolNames ?? DEFAULT_PRESERVED_EXCERPT_TOOL_NAMES,
+  );
   if (candidateGroups.length === 0) {
     return {
       decision: { estimatedTokenCount, reason: "no_candidates", thresholdTokens, trigger },
@@ -144,7 +163,12 @@ export function maybeLocalMicrocompactMessages<T extends LocalMicrocompactMessag
     if (!message) continue;
     messages[candidate.index] = {
       ...message,
-      content: buildClearedToolResultContent(),
+      content: buildClearedToolResultContent(
+        messages,
+        candidate.index,
+        candidate.toolCallId,
+        preservedExcerptTools,
+      ),
     };
   }
 
@@ -248,12 +272,100 @@ function collectCompactableToolResultGroups<T extends LocalMicrocompactMessage>(
   return groups;
 }
 
-function buildClearedToolResultContent(): ModelMessageContent {
-  return MICROCOMPACT_CLEARED_TOOL_RESULT_MESSAGE;
+/**
+ * 锚点存根（v2）：不再留无信息的空壳，而是确定性生成「工具名 + 定位线索 +
+ * 输出首行」的路条——模型据此知道被清的是什么、需要时用同名工具精确重取。
+ * 纯函数零成本：所有线索都来自历史里已有的字段，不调模型。
+ *
+ * 线索来源：工具入参里的 file_path / path / url / command / query / pattern
+ * （第一个命中的字符串字段），以及被清输出自身的前 120 字符。
+ */
+function buildClearedToolResultContent(
+  messages: readonly LocalMicrocompactMessage[],
+  clearedIndex: number,
+  toolCallId: string,
+  preservedExcerptTools: ReadonlySet<string>,
+): ModelMessageContent {
+  const toolName = messages[clearedIndex]?.toolName ?? "";
+  const toolInput = findToolCallInput(messages, clearedIndex, toolCallId);
+  const hint = pickInputHint(toolInput);
+
+  // 分级：摘录类工具（Bash 等，重跑不保证同样结果）保留首尾摘录——排盘/计算
+  // 类数据丢了就真丢了；可重取类（Read 等）沿用极简锚点，反正能精确重取。
+  if (preservedExcerptTools.has(toolName)) {
+    const excerpt = headTailExcerpt(modelMessageContentToText(messages[clearedIndex]?.content));
+    const segments = ["[Old tool result cleared"];
+    if (toolName) segments.push(` · ${toolName}`);
+    if (hint) segments.push(` ${hint}`);
+    if (excerpt) segments.push(` · excerpt: ${excerpt}`);
+    segments.push(" · key data preserved above; re-run the same command for the full output]");
+    return segments.join("");
+  }
+
+  const firstLine = firstContentLine(messages[clearedIndex]?.content);
+  const segments = ["[Old tool result cleared"];
+  if (toolName) segments.push(` · ${toolName}`);
+  if (hint) segments.push(` ${hint}`);
+  if (firstLine) segments.push(` · output began: "${firstLine}"`);
+  segments.push(" · re-invoke the same tool to retrieve]");
+  return segments.join("");
+}
+
+/** 首尾摘录：头 400 + 省略标记 + 尾 400 字符（保留输出两端的_key 数据）。 */
+function headTailExcerpt(text: string): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  if (!flat) return "";
+  if (flat.length <= 820) return flat;
+  return `${flat.slice(0, 400)} […middle omitted…] ${flat.slice(-400)}`;
+}
+
+function findToolCallInput(
+  messages: readonly LocalMicrocompactMessage[],
+  clearedIndex: number,
+  toolCallId: string,
+): unknown {
+  const scanFrom = Math.max(0, clearedIndex - 10);
+  for (let index = clearedIndex; index >= scanFrom; index -= 1) {
+    const message = messages[index];
+    const calls = message?.toolCalls;
+    if (!calls) continue;
+    const hit = calls.find((call) => call.id === toolCallId);
+    if (hit) return hit.input;
+  }
+  return undefined;
+}
+
+function pickInputHint(input: unknown): string {
+  if (input === null || typeof input !== "object") return "";
+  for (const key of ["file_path", "url", "command", "query", "pattern", "path", "file"]) {
+    const value = (input as Record<string, unknown>)[key];
+    if (typeof value === "string" && value.trim()) {
+      return collapseWhitespace(value).slice(0, 96);
+    }
+  }
+  return "";
+}
+
+function firstContentLine(content: ModelMessageContent | undefined): string {
+  if (!content) return "";
+  const text = modelMessageContentToText(content).replace(/\s+/g, " ").trim();
+  return text ? text.slice(0, 120) : "";
+}
+
+function collapseWhitespace(value: string): string {
+  return value.replace(/\s+/g, " ").trim();
 }
 
 function isMicrocompactClearedToolResultContent(content: ModelMessageContent): boolean {
-  return modelMessageContentToText(content) === MICROCOMPACT_CLEARED_TOOL_RESULT_MESSAGE;
+  const text = modelMessageContentToText(content);
+  if (text === MICROCOMPACT_CLEARED_TOOL_RESULT_MESSAGE) return true;
+  // 锚点格式须同时满足前缀 + 长度上界：裸前缀匹配可被「输出恰好以锚点开头」
+  // 的内容 spoof（比如模型读到一个内嵌该字面串的文件），后果是这条输出永不清除、
+  // 上下文无界增长。真存根由本模块生成，长度有界（~280 字符）。
+  return (
+    text.startsWith(MICROCOMPACT_CLEARED_TOOL_RESULT_ANCHORED_PREFIX) &&
+    text.length <= MICROCOMPACT_CLEARED_STUB_MAX_CHARS
+  );
 }
 
 function hasMediaToolResultContent(content: ModelMessageContent): boolean {

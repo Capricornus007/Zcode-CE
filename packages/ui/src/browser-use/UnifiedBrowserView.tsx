@@ -488,7 +488,6 @@ export function UnifiedBrowserView({
         }));
       }
     });
-
     const handleDidAttach = () => {
       // navigationHistory.restore 只能用于从未加载过页面的新 guest。若等到
       // dom-ready 才上报，默认 about:blank 已提交，只能退化为 URL 重载；attach 后立即上报，
@@ -704,10 +703,12 @@ export function UnifiedBrowserView({
     detachBrowserGuestBeforeReplacement,
     intl,
     isResidencyRestore,
+    isDownloadNavigationFailure,
     isSelected,
     platform,
     reportBrowserGuest,
     setGuestZoomFactor,
+    settleRestorableUrl,
     syncBrowserState,
     webview,
   ]);
@@ -732,10 +733,9 @@ export function UnifiedBrowserView({
   useEffect(() => {
     const effectiveWorkspaceKey = workspaceKey ?? (workspaceIdentity?.trim() || workspacePath);
     if (!effectiveWorkspaceKey || !sessionId) return;
-    const restoreUrl =
-      browserState.currentUrl && browserState.currentUrl !== DEFAULT_BROWSER_URL
-        ? browserState.currentUrl
-        : (lastRestorableUrlRef.current ?? null);
+    // 恢复 URL 只有 lastRestorableUrlRef 一个数据源（只在主框架提交后写入），
+    // 不再回退到 currentUrl：后者可能被未提交的导航或失败态改写。
+    const restoreUrl = lastRestorableUrlRef.current;
     void platform
       .browserViewReportResidency?.({
         tabId: browserKey,
@@ -842,8 +842,6 @@ export function UnifiedBrowserView({
       // launch-failed 后 isReady=false，只把地址栏 URL 写进 pendingUrl 不够：
       // 失效 guest 永远不会再触发 dom-ready，失败态与排队导航都会永久卡住。
       if (browserState.guestFailure && (source === "toolbar" || source === "request")) {
-        lastRestorableUrlRef.current = nextUrl;
-        onUrlChange?.(nextUrl);
         const rebuilt = await rebuildBrowserGuest(
           nextUrl,
           source === "request" ? "external-navigation" : "address-navigation",
@@ -866,8 +864,6 @@ export function UnifiedBrowserView({
 
       setAddressValue(displayBrowserUrl(nextUrl));
       setHasNavigated(true);
-      lastRestorableUrlRef.current = nextUrl;
-      onUrlChange?.(nextUrl);
       setBrowserState((prev) => ({ ...prev, errorMessage: null, loadErrorCode: null }));
       lastRequestedUrlRef.current = nextUrl;
 
@@ -881,12 +877,15 @@ export function UnifiedBrowserView({
         await webview.loadURL(nextUrl);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        if (message.includes("ERR_ABORTED")) return;
+        if (message.includes("ERR_ABORTED") || isDownloadNavigationFailure(nextUrl, message))
+          return;
         setBrowserState((prev) => ({
           ...prev,
           errorMessage: intl.formatMessage({ id: "browser.loadFailed" }, { message }),
           isLoading: false,
         }));
+      } finally {
+        settleRestorableUrl(webview);
       }
     },
     [
@@ -895,8 +894,9 @@ export function UnifiedBrowserView({
       browserState.isReady,
       completePendingGuestNavigation,
       intl,
-      onUrlChange,
+      isDownloadNavigationFailure,
       rebuildBrowserGuest,
+      settleRestorableUrl,
       waitForGuestNavigationTakeover,
       webview,
     ],
@@ -905,7 +905,6 @@ export function UnifiedBrowserView({
   // ---- 挂载时导航到初始/恢复 URL（human tab 恢复态）----
   useEffect(() => {
     if (!initialUrl || initialUrl === DEFAULT_BROWSER_URL) return;
-    lastRestorableUrlRef.current = initialUrl;
     if (lastAppliedInitialUrlRef.current === initialUrl) return;
     if (browserState.currentUrl === initialUrl) {
       lastAppliedInitialUrlRef.current = initialUrl;
@@ -1043,12 +1042,16 @@ export function UnifiedBrowserView({
   );
 
   const handleRetryGuest = useCallback(() => {
-    void rebuildBrowserGuest(lastRestorableUrlRef.current, "manual-retry");
+    void rebuildBrowserGuest(
+      lastRestorableUrlRef.current ?? lastRequestedUrlRef.current,
+      "manual-retry",
+    );
   }, [rebuildBrowserGuest]);
 
   // 加载失败只是这次导航被拒，guest 本身还活着：重走 openUrl 即可，不必重建 guest。
   const handleRetryLoad = useCallback(() => {
-    const retryUrl = lastRestorableUrlRef.current ?? browserState.currentUrl;
+    const retryUrl =
+      lastRequestedUrlRef.current ?? lastRestorableUrlRef.current ?? browserState.currentUrl;
     if (!retryUrl) return;
     void openUrl(retryUrl, "toolbar");
   }, [browserState.currentUrl, openUrl]);

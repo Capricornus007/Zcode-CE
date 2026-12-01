@@ -28,7 +28,12 @@ const STDIO_EOF_EXIT_WAIT_MS = 1_800;
 const DISPOSE_STDERR_DRAIN_MS = 3_250;
 const E2E_COVERAGE_STDIO_EOF_EXIT_WAIT_MS = 5_000;
 const PROCESS_TREE_FORCE_AFTER_MS = 2_000;
-const PROCESS_TREE_WINDOWS_TASKKILL_TIMEOUT_MS = 1_000;
+// 2s：taskkill /T /F 在高负载开发机（数十个 node 进程）上枚举+终止整棵树实测需
+// ~1.0-1.1s；按 1s 中止会让目标存活、waiter 把"正在死"报成残留并触发整轮 3.25s 重试。
+// 与 processTreeWaiter 的 DEFAULT_WINDOWS_TASKKILL_TIMEOUT_MS 对齐。
+// 代价：卡死进程树的绝对 deadline 由 3.25s 变为 4.25s，可能超出 Host 3.5s service
+// phase 并留下 warning；但一次干净收口 4.25s 严格优于"报残留→多轮重试"的 10s+。
+const PROCESS_TREE_WINDOWS_TASKKILL_TIMEOUT_MS = 2_000;
 const PROCESS_TREE_WINDOWS_EXIT_OBSERVATION_GRACE_MS = 250;
 const processTreeLogger = createServiceLogger("zcode-agent-process-tree");
 
@@ -39,7 +44,8 @@ export class ZCodeStdioTransport implements ZCodeProtocolTransport {
   private readonly closeEmitter = new Emitter<ZCodeProtocolTransportClosedEvent>();
   private readonly stderrCollector: AgentStderrCollector;
   private readonly stdoutDecoder = new StringDecoder("utf8");
-  private stdoutBuffer = "";
+  // 当前未完成行的分片；只在遇到 LF 时 join 一次，见 handleStdoutData 注释。
+  private stdoutPendingChunks: string[] = [];
   private stdoutFlushed = false;
   private readersDisposed = false;
   private disposed = false;
@@ -168,6 +174,20 @@ export class ZCodeStdioTransport implements ZCodeProtocolTransport {
     }
     // app 关闭时 host 必须等进程树的 SIGTERM/SIGKILL 兜底跑完；
     // 即使根 child 已在 EOF 窗口内退出，也要用预先保存的快照回收后代。
+    //
+    // deadline 下限：绝对 deadline 从 cleanup 起点算，但起点到这里的快照与 EOF 等待
+    // 是变动成本（高负载下 CIM 查询 + EOF 合计可达 3s+，实测剩给 waiter 仅 ~950ms）。
+    // force taskkill 自身就要 ~0.95s，于是 deadline 定时器先触发，把「正在结束」的进程
+    // 报成残留并触发整轮重试。这里保证 waiter 至少拿到一次完整 force + 观察窗口；
+    // 只有真正卡死的进程树才会用满这个下限。
+    const minimumWaiterBudgetMs =
+      PROCESS_TREE_FORCE_AFTER_MS +
+      PROCESS_TREE_WINDOWS_TASKKILL_TIMEOUT_MS +
+      PROCESS_TREE_WINDOWS_EXIT_OBSERVATION_GRACE_MS;
+    const effectiveWindowsCleanupDeadlineAtMs =
+      windowsCleanupDeadlineAtMs === undefined
+        ? undefined
+        : Math.max(windowsCleanupDeadlineAtMs, Date.now() + minimumWaiterBudgetMs);
     const terminationResult = await terminateProcessTreeAndWait(this.child, {
       ...(this.options?.ownedProcessGroupId
         ? { ownedProcessGroupId: this.options.ownedProcessGroupId }
@@ -181,9 +201,11 @@ export class ZCodeStdioTransport implements ZCodeProtocolTransport {
       ...(processTreeSnapshot ? { snapshot: processTreeSnapshot } : {}),
       log: processTreeLogger,
       // Windows 等待式清理的绝对 deadline 是 force 余量 + taskkill 上限 + exit 宽限。
-      // 将命令上限控制在 1s，使完整 cleanup 仍落在 Host service phase 的 3.5s 内。
+      // taskkill 上限见上方常量注释：高负载下需要 2s 才能完成，因此 deadline 为 4.25s。
       windowsTaskkillTimeoutMs: PROCESS_TREE_WINDOWS_TASKKILL_TIMEOUT_MS,
-      ...(windowsCleanupDeadlineAtMs === undefined ? {} : { windowsCleanupDeadlineAtMs }),
+      ...(effectiveWindowsCleanupDeadlineAtMs === undefined
+        ? {}
+        : { windowsCleanupDeadlineAtMs: effectiveWindowsCleanupDeadlineAtMs }),
       // 前一次 cleanup 若报告残留，app quit 的最终重试不能再等待完整
       // graceful 窗口；直接进入 force，确保仍落在 main 给 Host 的退出预算内。
       forceAfterMs: Math.max(forceBudgetMs - (Date.now() - cleanupStartedAtMs), 0),
@@ -193,9 +215,12 @@ export class ZCodeStdioTransport implements ZCodeProtocolTransport {
     // exitCode/signalCode 追加 root PID，会把成功回收误报为残留并触发无效重试。
     const remainingPids = terminationResult.remainingPids;
     await this.stderrCollector.waitForDrain(
-      windowsCleanupDeadlineAtMs === undefined
+      effectiveWindowsCleanupDeadlineAtMs === undefined
         ? undefined
-        : Math.max(0, Math.min(EXIT_STDERR_DRAIN_MS, windowsCleanupDeadlineAtMs - Date.now())),
+        : Math.max(
+            0,
+            Math.min(EXIT_STDERR_DRAIN_MS, effectiveWindowsCleanupDeadlineAtMs - Date.now()),
+          ),
     );
     if (remainingPids.length > 0) {
       // 只写 warning 后把 cleanup 当成功会让 manager 随即释放 ownership，
@@ -210,8 +235,13 @@ export class ZCodeStdioTransport implements ZCodeProtocolTransport {
     if (this.closed) {
       return;
     }
-    this.stdoutBuffer += typeof chunk === "string" ? chunk : this.stdoutDecoder.write(chunk);
-    this.drainStdoutFrames();
+    // Bug 原因：旧实现 `stdoutBuffer += chunk` 后对整个缓冲 indexOf("\n")，每个 64KB
+    // chunk 都会让 V8 把 cons string 拍平并从头扫描，单行帧长度 n 时总开销 O(n²)。
+    // task index resync 的 session/read 会回一行约 15MB 的完整快照，实测 30s 内
+    // 真实 stdout 95MB 却拍平分配 9.4GB，Host CPU 100%、RSS 冲到 1.5–1.9GB。
+    // 修复：只在新 chunk 内找 LF，未完成的部分存分片数组，成帧时 join 一次，线性开销。
+    const text = typeof chunk === "string" ? chunk : this.stdoutDecoder.write(chunk);
+    this.consumeStdoutText(text);
   };
 
   private readonly handleStdoutEnd = (): void => {
@@ -219,25 +249,31 @@ export class ZCodeStdioTransport implements ZCodeProtocolTransport {
       return;
     }
     this.stdoutFlushed = true;
-    this.stdoutBuffer += this.stdoutDecoder.end();
-    const trailing = this.stdoutBuffer;
-    this.stdoutBuffer = "";
+    this.stdoutPendingChunks.push(this.stdoutDecoder.end());
+    const trailing = this.stdoutPendingChunks.join("");
+    this.stdoutPendingChunks = [];
     if (trailing.length > 0 && !this.closed) {
       this.handleStdoutFrame(trailing);
     }
     this.fireClose({ reason: "stdout_closed" });
   };
 
-  private drainStdoutFrames(): void {
-    let newlineIndex = this.stdoutBuffer.indexOf("\n");
+  private consumeStdoutText(text: string): void {
+    let start = 0;
+    let newlineIndex = text.indexOf("\n", start);
     while (newlineIndex >= 0) {
-      const frame = this.stdoutBuffer.slice(0, newlineIndex);
-      this.stdoutBuffer = this.stdoutBuffer.slice(newlineIndex + 1);
+      this.stdoutPendingChunks.push(text.slice(start, newlineIndex));
+      const frame = this.stdoutPendingChunks.join("");
+      this.stdoutPendingChunks = [];
+      start = newlineIndex + 1;
       this.handleStdoutFrame(frame);
       if (this.closed) {
         return;
       }
-      newlineIndex = this.stdoutBuffer.indexOf("\n");
+      newlineIndex = text.indexOf("\n", start);
+    }
+    if (start < text.length) {
+      this.stdoutPendingChunks.push(text.slice(start));
     }
   }
 

@@ -1,15 +1,14 @@
-// Modified by ZCode: 搬自上游 zai-org/ZCode aac47556 (Apache-2.0)；按本仓 docs/development/copy-and-format.md §3 去掉注释里的 markdown 强调，其余与上游一致。
 // ============================================================
 // 用户面产物（artifact）的协议词汇表
 // ============================================================
 // ⚠ 术语：
 // 本模块的 artifact 是**脚本经 `artifact.*` 发布给用户看的产出**——一个文件、一段 markdown、
 // 或一张由 `report` 流喂养的预置看板。它与同目录 `workflow-artifact.ts`（单数）里的
-// `serializeWorkflowArtifact` 不是一回事：那个 artifact 是引擎内部对「脚本顶层返回值」
-// 的叫法（`RunSettlement.artifact`），是给模型看的。两个文件名只差一个 s，读代码时按
+// `serializeWorkflowArtifact` **不是一回事**：那个 artifact 是引擎内部对「脚本顶层返回值」
+// 的叫法（`RunSettlement.artifact`），是给**模型**看的。两个文件名只差一个 s，读代码时按
 // 这条注释区分，不要靠文件名。
 //
-// 本模块只放 schema + 三条 v4 查询的参数/结果形状。状态键上的摘要元素
+// 本模块只放 schema + 三条 v4 查询的参数/结果形状。状态键上的**摘要**元素
 // （`workflowRuns[].artifacts`）也住这里而不是 workflow-runs.ts：它与三条查询共享
 // `kind` 的枚举与「不带 spec、不带字节、不带 items」这条裁剪规则，拆开两处早晚漂移。
 //
@@ -27,7 +26,7 @@ import { PROTOCOL_V4_LIMITS } from "./core.js";
  * （`chart` / `table` / `metrics` / `board`）没有字节，它的每一个点都是一条打了标签的
  * `report` journal 行（看板是 journal 的投影）。
  *
- * 闭集枚举。加值是破坏性的偏斜（旧读端整帧拒收），与 `workflowRuns[].status` 同一档。
+ * 闭集枚举。加值是**破坏性**的偏斜（旧读端整帧拒收），与 `workflowRuns[].status` 同一档。
  */
 export const workflowRunArtifactKindSchema = z.enum([
   "file",
@@ -72,7 +71,7 @@ export const WORKFLOW_ARTIFACT_LIMITS = {
  * 按点路径从一条 report item 里取值："timing.after"、"rounds.0.ms"（dynamic-workflow 执行引擎规约
  * 「Reading the journal」）。
  *
- * 这是协议上的契约，不只是渲染器的工具函数：看板取数时 CLI 在 SQLite 里按同一套规则把
+ * 这是**协议上的契约**，不只是渲染器的工具函数：看板取数时 CLI 在 SQLite 里按同一套规则把
  * 字段取出来（adapters 的 dwf-journal-fields.ts），渲染器拿到的值必须与它自己从整条 item 里
  * 取出来的逐字相同。规则：按 `.` 切段；当前值是数组时，段按 `Number(段)` 当下标（非负整数且
  * 在界内才算）；是对象时按键取；走不通（null、标量、越界、缺键）得 `undefined`。
@@ -94,11 +93,11 @@ export function readWorkflowArtifactField(item: unknown, path: string): unknown 
 }
 
 /**
- * 一个产物版本的元数据（journal `dwf_node.result_json` 上 `ArtifactVersionRecord` 的
+ * 一个产物版本的**元数据**（journal `dwf_node.result_json` 上 `ArtifactVersionRecord` 的
  * zod 镜像）。字节不在这里——`uri` 指向 tool-artifact store，取字节走
  * `workflowRunArtifactRead`。
  *
- * `publishedAt` 必填：driver 在每条记录上恒写 `Date.now()`（引擎
+ * `publishedAt` **必填**：driver 在每条记录上恒写 `Date.now()`（引擎
  * 自己没有时钟，所以纯包侧的 TS 类型仍是 optional）。这里必填是让「版本没有时刻」在协议
  * 边界上就红掉，而不是让 UI 的版本步进器拿到一个 undefined 去排序。
  */
@@ -110,7 +109,7 @@ export const workflowRunArtifactVersionSchema = z
     contentType: z.string().min(1).max(128).optional(),
     /** 该版本在 store 里的字节数（内容成员才有）。 */
     bytes: z.number().int().nonnegative().optional(),
-    /** store 的 `zcode-artifact://…`；只给 CLI 侧用，模型与 renderer 都读不了它。 */
+    /** store 的 `zcode-artifact://…`；**只给 CLI 侧用**，模型与 renderer 都读不了它。 */
     uri: z.string().min(1).max(512).optional(),
     /** 工作区相对的原路径（`file` 才有）——卡片的「在工作区显示」按它定位。 */
     sourcePath: z.string().min(1).max(1024).optional(),
@@ -125,10 +124,10 @@ export const workflowRunArtifactVersionSchema = z
 export type WorkflowRunArtifactVersion = z.infer<typeof workflowRunArtifactVersionSchema>;
 
 /**
- * 一个产物的全部版本 + 喂给它的标签 report 计数。`workflowRunArtifacts` 查询的元素，
+ * 一个产物的**全部**版本 + 喂给它的标签 report 计数。`workflowRunArtifacts` 查询的元素，
  * 也是冷恢复与中枢详情的 durable 读法。
  *
- * 顶层的 `title` / `description` / `contentType` / `sourcePath` / `spec` 取最新版的值：
+ * 顶层的 `title` / `description` / `contentType` / `sourcePath` / `spec` 取**最新版**的值：
  * 只关心「现在是什么」的读者不必自己翻 `versions`。与 contracts 的
  * `DynamicWorkflowRunArtifact` 同形（那边是 TS 镜像，这边是线上校验）。
  */
@@ -143,7 +142,7 @@ export const workflowRunArtifactSchema = z
     spec: z.unknown().optional(),
     /** 最新版号（= `versions` 末项的 version）。 */
     version: z.number().int().positive().max(WORKFLOW_ARTIFACT_LIMITS.maxVersions),
-    /** 版本升序。失败的发布不在这里：失败行不认领 id / 种类 / 版本。 */
+    /** 版本升序。失败的发布**不在**这里：失败行不认领 id / 种类 / 版本。 */
     versions: z.array(workflowRunArtifactVersionSchema).max(WORKFLOW_ARTIFACT_LIMITS.maxVersions),
     /** 打了这个 id 标签的 `report` 条目数（预置看板的数据量；内容产物恒 0）。 */
     itemCount: z.number().int().nonnegative(),
@@ -154,14 +153,14 @@ export const workflowRunArtifactSchema = z
 export type WorkflowRunArtifact = z.infer<typeof workflowRunArtifactSchema>;
 
 /**
- * `workflowRuns[].artifacts` 的元素：只带最新版的元数据。
+ * `workflowRuns[].artifacts` 的元素：**只带最新版的元数据**。
  *
  * 刻意不带 `versions` / `spec` / `sourcePath` / `uri`，更不带字节或条目：这是一个高频状态键，
  * 而它的读者只需要知道「有哪些产物、现在是第几版、变了没有」。真要看内容，两条 query
  * （`workflowRunArtifacts` 取全量元数据、`workflowRunArtifactData` 取看板条目、
  * `workflowRunArtifactRead` 取字节）按需拉——权威始终在 journal。
  *
- * `itemCount` 在这里的职责是刷新信号：看板 hook 见它变化就带 `afterSequence` 增量取数。
+ * `itemCount` 在这里的职责是**刷新信号**：看板 hook 见它变化就带 `afterSequence` 增量取数。
  * 把标签 report 的原值放进这个高频状态键，一个 run 的条目有多少字节，每一帧就要搬多少字节。
  */
 export const workflowRunArtifactSummarySchema = z
@@ -181,7 +180,7 @@ export type WorkflowRunArtifactSummary = z.infer<typeof workflowRunArtifactSumma
 
 // ── v4 query ①：workflowRunArtifacts（产物清单）──
 // 与 workflowRunEvents 同族：只读、无状态、超时重发安全，刻意不是 v4 command。
-// 同样不带 atSeq / atLogEpoch：读的是 journal，与 conversation log 无关，没有陈旧可防
+// 同样**不带** atSeq / atLogEpoch：读的是 journal，与 conversation log 无关，没有陈旧可防
 // （完整论证见 transport.ts 里 workflowRunEvents 结果 schema 之后那段注释）。
 // 新方法天然偏斜安全——旧桌面根本不会调用它。
 export const v4ConversationWorkflowRunArtifactsParamsSchema = z
@@ -205,7 +204,7 @@ export type V4ConversationWorkflowRunArtifactsResult = z.infer<
 >;
 
 // ── v4 query ②：workflowRunArtifactData（预置看板的取数面）──
-// 刻意不复用 workflowRunEvents：那要翻整条 journal 才筛得出一个 id 的条目。
+// 刻意**不复用** workflowRunEvents：那要翻整条 journal 才筛得出一个 id 的条目。
 // cursor = journal sequence（与事件日志同一个游标语义，`afterSequence` 严格大于）。
 export const v4ConversationWorkflowRunArtifactDataParamsSchema = z
   .object({
@@ -245,7 +244,7 @@ export const v4ConversationWorkflowRunArtifactDataResultSchema = z
           siteId: z.string().min(1).max(64),
           ordinal: z.number().int().nonnegative(),
           /**
-           * 条目原值，不做预览序列化：看板的纯函数要按字段路径取数
+           * 条目原值，**不做预览序列化**：看板的纯函数要按字段路径取数
            * （`ChartSpec.x.field` 形如 "timing.after"），拿到一段 pretty JSON 文本就没法取了。
            * 单条由写入侧的 `REPORT_CAPS.maxItemSerializedBytes` 有界，一页由
            * `WORKFLOW_ARTIFACT_LIMITS.maxPageBytes` 有界。请求带 `fields` 时缺席。
@@ -274,7 +273,7 @@ export type V4ConversationWorkflowRunArtifactDataResult = z.infer<
 // 刻意不复用 attachmentRead 本身：它按 conversation 的 user row 授权，而产物不挂在任何消息
 // 行上。授权链在 CLI 侧：sessionId 必须是该 run 的 parentSessionId ∧
 // (artifactId, version) 在 journal 有 completed 行 ⇒ 才拿行上的 uri 去 store 读。
-// renderer 传来的任何 id 绝不直接成为路径——与 attachmentRead 同一条纪律。
+// renderer 传来的任何 id **绝不**直接成为路径——与 attachmentRead 同一条纪律。
 export const v4ConversationWorkflowRunArtifactReadParamsSchema = z
   .object({
     sessionId: z.string().min(1),
@@ -295,7 +294,7 @@ export const v4ConversationWorkflowRunArtifactReadResultSchema = z
     dataBase64: z.string(),
     /**
      * 该版本的 contentType，取 journal 记录上的值（driver 按扩展名表算出、`opts.contentType`
-     * 可覆盖）——那是 UI 分派渲染器的精确匹配契约。刻意不像 attachmentRead 那样把
+     * 可覆盖）——那是 UI 分派渲染器的**精确匹配**契约。刻意不像 attachmentRead 那样把
      * mediaType 限死在 image/video/pdf：产物的合法类型就是 driver 那张 17 项扩展名表加
      * `application/octet-stream`，限死会让 markdown 与 office 文件整条读不出来。
      */

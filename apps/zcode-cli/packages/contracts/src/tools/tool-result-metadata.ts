@@ -1,7 +1,14 @@
 import { z } from "zod";
 import { PersistedToolSearchContentSchema } from "./tool-search.js";
 import { OFFICIAL_MCP_TOOL_ERROR_CODES } from "@zcode/shared";
-import { PersistedToolSearchContentSchema } from "./tool-search.js";
+import {
+  MCP_APPS_RESOURCE_URI_MAX_CHARS,
+  MCP_APPS_STRUCTURED_CONTENT_MAX_BYTES,
+  MCP_APPS_WIDGET_META_MAX_BYTES,
+  MCP_APPS_CONTENT_MAX_BYTES,
+  MCP_APPS_SURFACE_ID_MAX_CHARS,
+  MCP_APPS_SURFACE_ID_PATTERN,
+} from "@zcode/shared/mcp-apps";
 
 import {
   CREATE_WORKFLOW_DISPLAY_MAX_DIAGNOSTICS,

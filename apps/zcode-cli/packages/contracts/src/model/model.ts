@@ -10,7 +10,6 @@ import type {
 } from "./index.js";
 import { modelSelectionSchema, type ModelSelection } from "@zcode/shared/model-selection";
 import type { ModelPropertiesData, ModelOptionSpecsData } from "@zcode/shared/model-config";
-import type { ToolSearchCapability } from "../tools/tool-search.js";
 
 export type { ModelSelection } from "@zcode/shared/model-selection";
 

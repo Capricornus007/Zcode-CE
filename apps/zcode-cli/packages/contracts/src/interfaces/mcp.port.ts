@@ -5,16 +5,10 @@ import type {
   OfficialMcpAuthPortFailureReason,
   WorkspaceMcpTrustReview,
 } from "@zcode/shared";
+// Modified by ZCode:F5 mcp-ui 消费侧类型（契约定义在 @zcode/shared/mcp-apps）。
 import type { McpAppsToolVisibility, McpToolUiDescriptor } from "@zcode/shared/mcp-apps";
 import type { JsonSchema } from "../model/index.js";
 import type { TraceContext } from "../tracing/tracer.js";
-import type {
-  McpServerFailureKind,
-  OfficialMcpAuthPortFailureReason,
-  WorkspaceMcpTrustReview,
-} from "@zcode/shared";
-// Modified by ZCode:F5 mcp-ui 消费侧类型（契约定义在 @zcode/shared/mcp-apps）。
-import type { McpAppsToolVisibility, McpToolUiDescriptor } from "@zcode/shared/mcp-apps";
 
 export type McpServerTransportType = "stdio" | "http" | "sse";
 export type McpProtocolVersion = "legacy" | "auto" | "2026-07-28";

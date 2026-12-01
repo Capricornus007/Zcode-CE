@@ -13,6 +13,7 @@ import type {
   ToolResultBudget,
 } from "../tools/contract.js";
 import type { TraceContext } from "../tracing/tracer.js";
+import { zcodeProviderRuntimeHeadersErrorCode } from "@zcode/shared";
 import type {
   ModelApiCallObservation,
   ModelApiErrorPhase,

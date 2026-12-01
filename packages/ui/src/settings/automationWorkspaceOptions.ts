@@ -1,4 +1,5 @@
 import { resolveWorkspaceKey, type RemoteTarget, type WorkspacePurpose } from "@zcode/shared";
+import { isWorkspaceTab, isWorkspaceTabReadOnly, type WindowTabState } from "@/store/tabStore.js";
 
 export interface AutomationWorkspaceOption {
   projectId?: string | null;
@@ -52,4 +53,35 @@ export function reconcileAutomationWorkspaceSelectionKey(
 
   const first = options[0];
   return first ? resolveAutomationWorkspaceSelectionKey(first) : null;
+}
+
+/**
+ * 已打开的工作区标签是本页可选项目的唯一候选来源；conversation 与只读标签不能作为运行目标。
+ */
+export function buildAutomationWorkspaceOptions(
+  tabs: readonly WindowTabState[],
+): AutomationWorkspaceOption[] {
+  const byKey = new Map<string, AutomationWorkspaceOption>();
+  for (const tab of tabs) {
+    if (
+      !isWorkspaceTab(tab) ||
+      tab.workspacePurpose === "conversation" ||
+      isWorkspaceTabReadOnly(tab)
+    ) {
+      continue;
+    }
+    const key = resolveWorkspaceKey({
+      workspacePath: tab.workspacePath,
+      workspaceIdentity: tab.workspaceIdentity,
+    });
+    if (byKey.has(key)) continue;
+    byKey.set(key, {
+      workspacePath: tab.workspacePath,
+      ...(tab.workspaceIdentity ? { workspaceIdentity: tab.workspaceIdentity } : {}),
+      ...(tab.remoteSessionId ? { remoteSessionId: tab.remoteSessionId } : {}),
+      ...(tab.remoteTarget ? { remoteTarget: tab.remoteTarget } : {}),
+      label: tab.label || tab.workspacePath,
+    });
+  }
+  return [...byKey.values()];
 }

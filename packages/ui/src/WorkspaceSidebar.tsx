@@ -1386,7 +1386,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebarComponent({
                       createGroupedTaskDraftAction();
                       return;
                     }
-                    onCreateTask({ groupedDraftPlacement: { type: "top" } });
+                    onCreateTask();
                     return;
                   }
                   onCreateTask({ createSource: "project" });
@@ -1929,8 +1929,6 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebarComponent({
           <BotsDialog
             open={remoteControl.botsDialogOpen}
             onOpenChange={remoteControl.setBotsDialogOpen}
-            workspacePath={workspacePath}
-            workspaceIdentity={workspaceIdentity}
           />
         </div>
         <div

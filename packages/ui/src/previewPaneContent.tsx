@@ -221,13 +221,7 @@ export function PreviewPaneContent({
 
     if (isSvgSource && svgViewMode === "preview") {
       return (
-        <SvgPreviewContent
-          title={source.title}
-          svgContent={source.content}
-          fileReference={imageFileReference}
-          sourcePath={source.path}
-          loadDownloadSource={loadImageDownloadSource}
-        />
+        <SvgPreviewContent title={source.title} svgContent={source.content} />
       );
     }
 
@@ -441,13 +435,7 @@ export function PreviewPaneContent({
 
   if (source.type !== "code-review" && isSvgFile && svgViewMode === "preview") {
     return (
-      <SvgPreviewContent
-        title={source.title}
-        svgContent={filePreview.content}
-        fileReference={imageFileReference}
-        sourcePath={source.path}
-        loadDownloadSource={loadImageDownloadSource}
-      />
+      <SvgPreviewContent title={source.title} svgContent={filePreview.content} />
     );
   }
 

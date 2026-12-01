@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/dropdown-menu.js";
 import { toast } from "@/components/ui/toast.js";
 import { usePlatform } from "@/hooks/usePlatform.js";
-import { dispatchWorkspaceFileAddToChat } from "@/lib/workspaceFileDrag.js";
+import { dispatchWorkspaceFileAddToChat, type WorkspaceFileDragPayload } from "@/lib/workspaceFileDrag.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 
 interface ImagePreviewContentProps {
@@ -326,26 +326,11 @@ export function ImagePreviewContent({
   );
 }
 
-export function SvgPreviewContent({
-  title,
-  svgContent,
-  fileReference,
-  sourcePath,
-  loadDownloadSource,
-}: {
-  title: string;
-  svgContent: string;
-  fileReference?: WorkspaceFileDragPayload;
-  sourcePath?: string;
-  loadDownloadSource?: () => Promise<string>;
-}) {
+export function SvgPreviewContent({ title, svgContent }: { title: string; svgContent: string }) {
   return (
     <ImagePreviewContent
       fitToContainer
       title={title}
-      fileReference={fileReference}
-      sourcePath={sourcePath}
-      loadDownloadSource={loadDownloadSource}
       imageSource={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgContent)}`}
     />
   );

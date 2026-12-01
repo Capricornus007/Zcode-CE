@@ -633,7 +633,7 @@ export function PermissionDialog({
   // 确认作用域 = 这条请求 + 应答态：换请求、换会话或已应答都会撤销在途的全权限确认，
   // 免得上一条请求的风险确认落到下一条上。当前档位不参与判定——已经处在完全访问时
   // 根本不会出现权限弹窗，这里只可能是一次真正的放宽。
-  const confirmMode = useYoloModeConfirmation(
+  const workflowConfirmMode = useYoloModeConfirmation(
     JSON.stringify([workspacePath, request.taskId, request.requestId, responding]),
     undefined,
   );
@@ -650,14 +650,14 @@ export function PermissionDialog({
         !refineOption && selectedKind.startsWith("reject") ? feedback.trim() : "";
       // 「完全访问」是持久放宽全部确认的选择：点它就等于把后续动作都交出去，
       // 所以先过一遍风险告知再发出应答；其余选项原样直发。
-      confirmMode(
+      workflowConfirmMode(
         option.optionId === PERMISSION_FULL_ACCESS_OPTION_ID ? "yolo" : "unchanged",
         () => {
           onRespond(request.requestId, option, trimmedFeedback || undefined);
         },
       );
     },
-    [confirmMode, feedback, onRespond, refineOption, request.requestId, responding],
+    [workflowConfirmMode, feedback, onRespond, refineOption, request.requestId, responding],
   );
 
   const submitFeedback = useCallback(() => {

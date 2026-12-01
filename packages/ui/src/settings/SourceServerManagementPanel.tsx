@@ -670,7 +670,6 @@ export function SourceServerManagementPanel({
               confirmLabel: intl.formatMessage({ id: copy.label }),
               confirmVariant: "destructive",
               intent: copy.intent,
-              scrollableDescription: true,
             });
             if (!confirmed) return;
             const next =

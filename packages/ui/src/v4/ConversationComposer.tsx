@@ -2759,10 +2759,8 @@ function ConversationComposerImpl({
                   }
                 : undefined
             }
-            onRetry={onRetryError}
+            onRetry={visibleError.code === "3007" ? onRetryCaptcha : onRetryError}
             onDismiss={onDismissError}
-            // 3007 自动重试一次仍失败时给手动入口；文案与动作同源（request-security-edition）。
-            onRetry={visibleError.code === "3007" ? onRetryCaptcha : undefined}
             retryLabel={
               visibleError.code === "3007"
                 ? intl.formatMessage({ id: "chat.error.action.retryCaptcha" })

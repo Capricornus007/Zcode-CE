@@ -757,6 +757,7 @@ function ConversationWorkSegmentFlow({
   highspeedMeta,
 }: {
   segment: ConversationTurnWorkSegment;
+  turnRunning: boolean;
   /** 本段的 CLI command id（用户输入行 + 首段 header）；群投递回执按它关联。 */
   sourceCommandIds: readonly string[];
   context: ConversationRowRenderContext;
@@ -886,7 +887,6 @@ function ConversationWorkSegmentFlow({
                 open={open}
                 highspeed={highspeed}
                 highspeedMeta={highspeedMeta}
-                sourceCommandIds={sourceCommandIds}
               />
             ) : null}
             {content}

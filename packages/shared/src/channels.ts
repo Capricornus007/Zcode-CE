@@ -816,6 +816,9 @@ export const HostResponseTypes = {
   ProviderProvisioningExecutionResult: "provider-provisioning-execution-result",
   /** host → main：数据同步页按设备读取或重试 Provisioning lane。 */
   ProviderProvisioningLaneRequest: "provider-provisioning-lane-request",
+  BotRemoteWorkspaceReconnectRequest: "bot-remote-workspace-reconnect-request",
+  BotRemoteWorkspaceConnectionStatusRequest: "bot-remote-workspace-connection-status-request",
+  BotRemoteWorkspaceRuntimePortRequest: "bot-remote-workspace-runtime-port-request",
 } as const;
 
 // ============================================================================

@@ -96,6 +96,7 @@ interface TaskIndexStatePatch {
   pinned?: boolean;
   archived?: boolean;
   unreadAt?: number;
+  deleted?: boolean;
 }
 
 // 关键业务逻辑：聊天内容搜索只需要可匹配文本，不需要把完整超长会话无限塞进 sqlite 索引。

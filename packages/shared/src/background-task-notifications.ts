@@ -151,3 +151,29 @@ function asPlainRecord(value: unknown): Record<string, unknown> {
     ? (value as Record<string, unknown>)
     : {};
 }
+
+
+// ---- 合併補回：HEAD 側遺失的導出 ----
+export function parseZCodeBackgroundTaskNotificationText(
+  text: string | undefined,
+): { notification: ZCodeBackgroundTaskNotificationInfo; toolUseId: string } | null {
+  const trimmed = text?.trim();
+  if (!trimmed?.startsWith("<task-notification>")) {
+    return null;
+  }
+  const toolUseId = readTaskNotificationTag(trimmed, "tool-use-id");
+  if (!toolUseId) {
+    return null;
+  }
+  return {
+    toolUseId,
+    notification: {
+      error: readTaskNotificationTag(trimmed, "error"),
+      outputFile: readTaskNotificationTag(trimmed, "output-file"),
+      result: readTaskNotificationTag(trimmed, "result"),
+      status: readTaskNotificationTag(trimmed, "status"),
+      summary: readTaskNotificationTag(trimmed, "summary"),
+      taskId: readTaskNotificationTag(trimmed, "task-id"),
+    },
+  };
+}

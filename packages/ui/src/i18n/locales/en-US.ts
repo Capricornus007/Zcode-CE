@@ -1,13 +1,11 @@
 import { requestSecurityMessagesEnUS } from "@/request-security-edition/messages.js";
 /** English translations */
 const enUS: Record<string, string> = {
-  "preview.image.copy": "Copy image",
   "preview.image.actions": "Image actions",
   "preview.image.added": "Added to chat",
   "preview.image.addFailed":
     "Could not add the image. Open an editable chat in this workspace first.",
   "preview.image.copied": "Image copied",
-  "preview.image.copyFailed": "Could not copy image. Check clipboard access and try again.",
   "archives.nav": "Archive management",
   "archives.title": "Archived sessions",
   "archives.deleteAll": "Delete all",
@@ -475,9 +473,6 @@ const enUS: Record<string, string> = {
 
   "purchase.entry.loading": "Loading plans…",
   "purchase.entry.retry": "Could not load plans. Retry",
-  "bots.runtime.deliveryFailed": "Bot reply delivery failed",
-  "bots.runtime.deliveryFailedDescription":
-    "The message could not be delivered. Share the details below for troubleshooting. This notice clears after the next successful send.",
   "chat.selections.previewSideBlocked":
     "Resolve pending requests in the main task or side conversation first.",
   "chat.selections.previewSideUnavailable":
@@ -520,42 +515,6 @@ const enUS: Record<string, string> = {
     "The result could not be confirmed. Check your benefits later. This action will not be retried this session to avoid duplicate submissions.",
   "marketingTouch.succeeded": "Action succeeded",
   "workspace.context.lastActivity": "Last active {time}",
-  "bots.privateDelivery.retry": "Resend reply",
-  "bots.privateDelivery.retryHint":
-    "Resends the full reply as text. Content already received may be duplicated.",
-  "bots.privateDelivery.retryFailed": "Sending failed. Check the error details before retrying.",
-  "bots.boundGroups.title": "Bound groups",
-  "bots.boundGroups.count": "{count} topics",
-  "bots.boundGroups.countOne": "{count} topic",
-  "bots.boundGroups.toggle": "Enable group: {name}",
-  "bots.boundGroups.loading": "Loading groups…",
-  "bots.boundGroups.empty":
-    "No bound groups. Mention the bot with /enable in a group to add it here.",
-  "bots.boundGroups.botOff": "The bot is off. Enable it to change group switches.",
-  "bots.boundGroups.loadFailed": "Could not load groups. Refresh to retry.",
-  "bots.boundGroups.saveFailed": "The group change could not be confirmed. Refresh and retry.",
-  "bots.boundGroups.refresh": "Refresh",
-  "bots.topic.open": "Open topic in Feishu / Lark",
-  "bots.topic.details": "Topic details",
-  "bots.topic.loading": "Loading context…",
-  "bots.topic.unavailable": "Context is unavailable. Try again later.",
-  "bots.topic.coverage": "{count} discussion messages archived; only the read range is covered.",
-  "bots.topic.gap": "{count} discussion messages archived; some history is not covered.",
-  "bots.topic.historyOn": "The next mention reads new topic discussion.",
-  "bots.topic.historyOff":
-    "Topic history is off; only the current request and explicit references are submitted.",
-  "bots.topic.context": "Turn background and summary",
-  "bots.topic.correction": "Submit corrections as a new request. Original records are retained.",
-  "bots.group.syncing": "Replies sync to the Feishu/Lark group",
-  "bots.group.paused": "Group sync paused",
-  "bots.group.sharedWorkspace": "Members share workspace files.",
-  "bots.group.deliveryUnknown": "Feishu delivery unconfirmed",
-  "bots.group.deliveryFailed": "Feishu delivery failed",
-  "bots.group.confirmReceived": "Checked: received",
-  "bots.group.confirmNotReceived": "Checked: not received",
-  "bots.group.resend": "Resend result",
-
-  "bots.group.provider.feishu": "Feishu",
   "manualClaimPlan.banner.aria": "Claimable trial plan",
   "manualClaimPlan.banner.tag": "Limited-time offer",
   "manualClaimPlan.banner.unit.tokens": "TOKENS",
@@ -1040,313 +999,6 @@ const enUS: Record<string, string> = {
   "confirmDialog.taskArchiveTitle": "Archive this task?",
   "confirmDialog.taskArchiveDescription":
     "Task “{taskTitle}” will move to the archive list and can still be restored later.",
-  "bots.title": "Bots",
-  "bots.description": "Connect external chats and webhooks to ZCode bots.",
-  "bots.listTitle": "Bots",
-  "bots.addBot": "New bot",
-  "bots.addBinding": "Add binding",
-  "bots.setup.chooseBot": "Choose bot",
-  "bots.setup.createBot": "Create bot",
-  "bots.setup.createAndTest": "Test and continue",
-  "bots.setup.bindBot": "Bind bot",
-  "bots.setup.setBot": "Set bot",
-  "bots.setup.next": "Next",
-  "bots.setup.finish": "Finish",
-  "bots.setup.bindDescription":
-    "Create a bind code, then send the bind command in the bot private chat.",
-  "bots.setup.bindCodeCreating": "Creating bind code...",
-  "bots.setup.bindExpiresIn": "Bind code expires in {time}",
-  "bots.setup.bindRegenerating": "Bind code expired. Creating a new one...",
-  "bots.setup.refreshBindCode": "Refresh code",
-  "bots.setup.bound": "{count} user(s) bound. Continue to configure this bot.",
-  "bots.setup.bindAdvanceIn": "Continuing in {seconds}s.",
-  "bots.setup.allowedWorkspaces": "Allowed workspaces",
-  "bots.setup.allowedAll": "Allow all workspaces (*)",
-  "bots.setup.allowedSelected": "Allow selected workspaces only",
-  "bots.setup.allowedAllShort": "All",
-  "bots.setup.allowedSelectedShort": "Selected",
-  "bots.setup.allowedAllDescription": "This bot can use every configured workspace.",
-  "bots.setupDescription.chooseBot": "Choose the third-party chat bot to connect.",
-  "bots.setupDescription.createBot":
-    "Enter bot or webhook credentials. The next step tests connectivity first.",
-  "bots.setupDescription.bindBot":
-    "Create a bind code and bind the account in the bot private chat.",
-  "bots.setupDescription.setBot":
-    "Set the default context, allowed workspaces, and third-party reply detail.",
-  "bots.setup.guide.createTitle": "Preparation guide",
-  "bots.setup.guide.bindTitle": "Binding guide",
-  "bots.setup.guide.createNote":
-    "Prepare the third-party side first, then come back and click Test and continue.",
-  "bots.setup.callbackUrlTitle": "Callback URL",
-  "bots.setup.callbackUrlDescription.webhook":
-    "Your external system should send inbound message callbacks to this address. Asynchronous outbound replies still use the Webhook URL entered on the left.",
-  "bots.setup.callbackUrlDescription.webhookBind":
-    "Webhook binding uses the same endpoint: send a private callback request here with text = /bind <code>.",
-  "bots.setup.guide.telegram.create.1": "Open @BotFather in Telegram and create a new bot.",
-  "bots.setup.guide.telegram.create.2":
-    "Copy the HTTP API token returned by BotFather and paste it into this form.",
-  "bots.setup.guide.telegram.create.3":
-    "It helps to open the bot's private chat now because the bind command must be sent there.",
-  "bots.setup.guide.telegram.bind.1":
-    "Return to Telegram and open the private chat with the bot you created.",
-  "bots.setup.guide.telegram.bind.2":
-    "If the chat has never started, press Start or send any message first, then send {command}.",
-  "bots.setup.guide.telegram.bind.3": "Come back here after Telegram confirms the bind succeeded.",
-  "bots.setup.guide.weixin.create.1":
-    "Start Weixin QR login, scan the QR code with Weixin, then confirm on your phone.",
-  "bots.setup.guide.weixin.create.2":
-    "ZCode saves the bot_token returned by iLink automatically; after scanning, send any message to the bot in Weixin to activate the chat.",
-  "bots.setup.guide.weixin.create.3":
-    "ZCode uses a built-in iLink client: `/ilink/bot/getupdates` for long polling and `/ilink/bot/sendmessage` for replies.",
-  "bots.setup.guide.weixin.bind.1": "Open the Weixin direct chat you want to bind.",
-  "bots.setup.guide.weixin.bind.2": "Send {command}.",
-  "bots.setup.guide.weixin.bind.3":
-    "Come back here after the bind succeeds to finish the workspace and CLI defaults.",
-  "bots.setup.guide.feishu.create.1":
-    "Create a self-built app in the Feishu/Lark developer console and enable bot capability.",
-  "bots.setup.guide.feishu.create.2":
-    "Copy the App ID and App Secret, then enable persistent connection events for `im.message.receive_v1` and card actions.",
-  "bots.setup.guide.feishu.create.3":
-    "Choose the matching Feishu or Lark domain here, then paste the credentials into the form.",
-  "bots.setup.guide.feishu.bind.1":
-    "Install the app into your tenant and open a direct chat with the bot.",
-  "bots.setup.guide.feishu.bind.2": "Send {command} in that direct chat.",
-  "bots.setup.guide.feishu.bind.3":
-    "Return here after the bind succeeds to finish the workspace and CLI defaults.",
-  "bots.setup.guide.webhook.create.1":
-    "Webhook mode does not require a native bot in the third-party product; your integration only needs to POST messages to ZCode.",
-  "bots.setup.guide.webhook.create.2":
-    "Set a shared secret first; add an outbound webhook URL as well if you want asynchronous replies pushed back.",
-  "bots.setup.guide.webhook.create.3":
-    "Keep one stable userId per external user so binding and future context resolve to the same person.",
-  "bots.setup.guide.webhook.bind.1":
-    "POST a private-message callback to ZCode's `/api/bots/webhook` endpoint.",
-  "bots.setup.guide.webhook.bind.2":
-    'The payload should at least include this botId, a stable userId, `chatType: "private"`, and set text to {command}.',
-  "bots.setup.guide.webhook.bind.3":
-    "If the bot uses a secret, also send `x-zcode-bot-secret`; then return here after the bind succeeds.",
-  "bots.setup.footer.choose": "Choose a supported bot to continue.",
-  "bots.setup.footer.create": "Connectivity must pass before binding.",
-  "bots.setup.testSuccess": "Connectivity test passed",
-  "bots.setup.testFailed": "Connectivity test failed",
-  "bots.setup.footer.bind":
-    "The bind code initially allows all workspaces; the final scope is saved next.",
-  "bots.setup.footer.set": "Finish enables the bot and returns it to the added list.",
-  "bots.setup.discardTitle": "Discard this bot?",
-  "bots.setup.discardDescription":
-    "This setup flow is not finished. The temporary bot will be deleted.",
-  "bots.setup.discardConfirm": "Discard setup",
-  "bots.refresh": "Refresh bots",
-  "bots.namePlaceholder": "Bot name",
-  "bots.credentialPlaceholder": "Link bot",
-  "bots.weixinBotTokenPlaceholder": "Saved after QR login; you can also paste bot_token manually",
-  "bots.webhookSecretPlaceholder": "Webhook secret",
-  "bots.webhookUrlPlaceholder": "Outbound webhook URL",
-  "bots.feishuAppIdPlaceholder": "Feishu App ID",
-  "bots.feishuAppSecretPlaceholder": "Feishu App Secret",
-  "bots.callbackSecretPlaceholder": "Callback secret",
-  "bots.feishuRegistrationTitle": "Scan to create app",
-  "bots.feishuRegistrationDescription": "Scan to create an app and save credentials.",
-  "bots.feishuRegistrationButton": "Scan",
-  "bots.feishuRegistrationQrAlt": "Feishu app registration QR code",
-  "bots.feishuRegistrationScanHint": "Scan with Feishu/Lark and confirm app creation.",
-  "bots.feishuRegistrationScanHint.feishu": "Scan with Feishu and confirm app creation.",
-  "bots.feishuRegistrationScanHint.lark": "Scan with Lark and confirm app creation.",
-  "bots.feishuRegistrationStarted": "Feishu registration started",
-  "bots.feishuRegistrationSuccess": "Feishu app credentials filled",
-  "bots.feishuRegistrationFailed": "Failed to start Feishu registration: {error}",
-  "bots.feishuRegistrationExpired": "The QR code expired. Start again.",
-  "bots.feishuRegistration.access_denied": "Registration was denied.",
-  "bots.feishuRegistration.expired": "The QR code expired. Start again.",
-  "bots.feishuRegistration.error": "Registration failed.",
-  "bots.enabledToggle": "Enable {name}",
-  "bots.replyGranularity": "Bot reply granularity",
-  "bots.replyGranularity.description": "Message detail level.",
-  "bots.replyGranularity.assistantChanges": "Standard reply",
-  "bots.replyGranularity.assistantChanges.description":
-    "Send assistant text and file changes, without tool-call progress.",
-  "bots.replyGranularity.assistantToolcallsChanges": "Full reply",
-  "bots.replyGranularity.assistantToolcallsChanges.description":
-    "Send assistant text, tool-call progress, and file changes.",
-  "bots.replyGranularity.summaryChanges": "Summary reply",
-  "bots.replyGranularity.summaryChanges.description":
-    "Send only the final result and change summary for quieter notifications.",
-  "bots.replyGranularity.streamingCard": "Streaming card",
-  "bots.replyGranularity.streamingCard.description":
-    "Feishu/Lark only support Card JSON 2.0 streaming cards, with tool calls shown only as collapsed summaries.",
-  "bots.add": "Add",
-  "bots.channel.telegram": "Telegram",
-  "bots.channel.weixin": "Weixin",
-  "bots.channel.feishu": "Feishu",
-  "bots.channel.lark": "Lark",
-  "bots.channel.dingding": "DingTalk",
-  "bots.channel.discord": "Discord",
-  "bots.channel.wecom": "WeCom",
-  "bots.channel.webhook": "Webhook",
-  "bots.newBot.title": "New bot",
-  "bots.newBot.chooseChannel": "Choose channel",
-  "bots.newBot.description":
-    "Choose where this bot will receive messages. After selecting a channel, configure credentials, binding, allowed workspaces, and defaults.",
-  "bots.newBot.selectProviderHint": "Choose a channel on the right to create a bot.",
-  "bots.newBot.fallbackName": "New bot",
-  "bots.newBot.comingSoon": "Coming soon",
-  "bots.newBot.providerDescription.telegram": "Create a bot, then bind by message.",
-  "bots.newBot.providerDescription.weixin": "Scan to log in; first message activates.",
-  "bots.newBot.providerDescription.feishu": "Scan to create an app, then bind by message.",
-  "bots.newBot.providerDescription.lark": "Scan to create an app, then bind by message.",
-  "bots.newBot.providerDescription.dingding": "DingTalk bot integration is planned.",
-  "bots.newBot.providerDescription.webhook":
-    "Receive callbacks from your own system and optionally push replies back.",
-  "bots.newBot.providerDescription.discord": "Discord bot integration is planned.",
-  "bots.newBot.providerDescription.wecom": "WeCom bot integration is planned.",
-  "bots.empty": "No bots configured.",
-  "bots.name": "Bot name",
-  "bots.provider": "Channel",
-  "bots.enabled": "Enabled",
-  "bots.enabled.description": "Turn this bot on or off and clear its runtime state.",
-  "bots.credential": "Credential",
-  "bots.webhookSecret": "Webhook secret",
-  "bots.webhookUrl": "Webhook URL",
-  "bots.providerSettings": "Channel settings",
-  "bots.providerSettings.telegram": "Save the BotFather token.",
-  "bots.providerSettings.weixin":
-    "Credentials are saved after scan; the first Weixin message activates the chat.",
-  "bots.providerSettings.feishu": "Scan to get app credentials.",
-  "bots.providerSettings.lark": "Scan to get app credentials.",
-  "bots.providerSettings.webhook":
-    "Webhook uses a callback secret for inbound requests and an optional outbound URL for replies.",
-  "bots.providerSettings.discord": "Discord support is not available yet.",
-  "bots.providerSettings.wecom": "WeCom support is not available yet.",
-  "bots.telegramBotToken": "Link bot",
-  "bots.weixinRegistrationTitle": "Weixin QR login",
-  "bots.weixinRegistrationDescription":
-    "Scan to log in, then send any message in Weixin to activate the chat.",
-  "bots.weixinRegistrationButton": "Scan",
-  "bots.weixinRegistrationQrAlt": "Weixin login QR code",
-  "bots.weixinRegistrationScanHint": "Scan with Weixin and confirm login.",
-  "bots.weixinRegistrationStarted": "Weixin QR login started",
-  "bots.weixinRegistrationSuccess": "Weixin bot linked. Send any message in Weixin to activate it.",
-  "bots.weixinActivationHint":
-    "Send any message to the bot in Weixin; the first message will receive a welcome and command guide.",
-  "bots.weixinRegistrationFailed": "Failed to start Weixin QR login: {error}",
-  "bots.weixinRegistration.pending": "Waiting for scan",
-  "bots.weixinRegistration.scanned": "Scanned, waiting for confirmation",
-  "bots.weixinRegistration.success": "Login succeeded",
-  "bots.weixinRegistration.expired": "The QR code expired. Start again.",
-  "bots.weixinRegistration.error": "Login failed.",
-  "bots.weixinBotToken": "Weixin bot_token",
-  "bots.feishuAppSecret": "Feishu App Secret",
-  "bots.callbackSecret": "Callback secret",
-  "bots.webhookOutboundUrl": "Outbound Webhook URL",
-  "bots.webhookAuthHeaderName": "Auth header name",
-  "bots.feishuAppId": "Feishu App ID",
-  "bots.saveSecrets": "Save secrets",
-  "bots.saveSecret": "Save",
-  "bots.removeSecret": "Remove secret",
-  "bots.removeSecretFailed": "Failed to remove secret: {error}",
-  "bots.botToken": "Link bot",
-  "bots.botTokenDescription.telegram": "Save the BotFather token.",
-  "bots.botTokenDescription.feishu": "Scan to get app credentials.",
-  "bots.botTokenDescription.lark": "Scan to get app credentials.",
-  "bots.botTokenDescription.weixin": "Credentials are saved after scan.",
-  "bots.botTokenDescription.webhook": "Used to connect this webhook bot.",
-  "bots.telegramBotFatherQrAlt": "Telegram BotFather QR code",
-  "bots.telegramBotFatherScanHint": "Scan to open BotFather, create a bot, and paste the token.",
-  "bots.openBotFather": "Open BotFather",
-  "bots.connected": "Connected",
-  "bots.notConnected": "Not connected",
-  "bots.runtime.telegramLongPollingRunning": "Telegram long polling is running.",
-  "bots.runtime.telegramLongPollingStarting": "Telegram long polling is starting.",
-  "bots.runtime.telegramLongPollingStopped": "Telegram long polling is stopped.",
-  "bots.runtime.telegramLongPollingHandledElsewhere":
-    "Telegram long polling is handled by another ZCode window.",
-  "bots.runtime.telegramTokenMissing": "Telegram bot credential is missing.",
-  "bots.runtime.telegramPollingFailedRetrying": "Telegram polling failed; retrying.",
-  "bots.runtime.feishuWebSocketStarting": "Feishu WebSocket is starting.",
-  "bots.runtime.feishuWebSocketConnecting": "Feishu WebSocket is connecting.",
-  "bots.runtime.feishuWebSocketRunning": "Feishu WebSocket is running.",
-  "bots.runtime.feishuWebSocketStopped": "Feishu WebSocket is stopped.",
-  "bots.runtime.connectionFailed": "Bot connection failed",
-  "bots.runtime.feishuConnectionFailed": "Feishu connection failed",
-  "bots.runtime.larkConnectionFailed": "Lark connection failed",
-  "bots.runtime.cannotConnectFeishu": "Unable to connect to Feishu",
-  "bots.runtime.cannotConnectLark": "Unable to connect to Lark",
-  "bots.runtime.feishuConnectionInterrupted": "Feishu connection interrupted",
-  "bots.runtime.larkConnectionInterrupted": "Lark connection interrupted",
-  "bots.runtime.boundConnectionInterrupted": "Disconnected",
-  "bots.runtime.boundConnectionInterruptedDescription":
-    "The bot is bound, but its persistent connection is interrupted.",
-  "bots.runtime.credentialsSavedConnectionFailedDescription":
-    "App credentials are saved, but the persistent connection failed.",
-  "bots.runtime.connectionBlocksBinding":
-    "The bot cannot receive messages, so binding is temporarily unavailable.",
-  "bots.runtime.feishuConnectionRecoverySuggestion":
-    "The long-connection limit may have been reached, or Feishu may be busy. Try again later; if the problem persists, bind a new bot.",
-  "bots.runtime.larkConnectionRecoverySuggestion":
-    "The long-connection limit may have been reached, or Lark may be busy. Try again later; if the problem persists, bind a new bot.",
-  "bots.runtime.errorCode": "Error code",
-  "bots.runtime.errorDetail": "Details",
-  "bots.runtime.unknownError": "Unknown connection error",
-  "bots.runtime.weixinLongPollingRunning": "Weixin long polling is running.",
-  "bots.runtime.weixinLongPollingStarting": "Weixin long polling is starting.",
-  "bots.runtime.weixinLongPollingStopped": "Weixin long polling is stopped.",
-  "bots.runtime.botDisabled": "Bot is disabled.",
-  "bots.scanQrCode": "Scan QR code",
-  "bots.authorizationQr": "Authorization QR",
-  "bots.bindCommand": "Bind command",
-  "bots.binding": "Binding",
-  "bots.allowedCommands": "Allowed commands",
-  "bots.unbound": "Not bound",
-  "bots.generateBindCode": "Generate bind code",
-  "bots.resetState": "Reset state",
-  "bots.allowedWorkspaces": "Project access",
-  "bots.allowedWorkspaces.all": "All",
-  "bots.allowedWorkspaces.mode.all": "All projects",
-  "bots.allowedWorkspaces.mode.selected": "Selected projects",
-  "bots.allowedWorkspaces.allDescription": "This bot can use any configured project.",
-  "bots.allowedWorkspaces.selectedDescription": "This bot can use {count} selected projects.",
-  "bots.botMeta": "{users} bound users · workspace {workspace}",
-  "bots.botSummary": "{users} users · {workspaces} workspaces · {workspace}",
-  "bots.userCount": "{count} users",
-  "bots.editDescription": "Review runtime state, default context, reply detail, and bound users.",
-  "bots.edit.basicSettings": "Basic settings",
-  "bots.edit.binding": "Bound users",
-  "bots.edit.emptyUsers":
-    "No users bound yet. Create a bind code, then send the bind command in the bot private chat.",
-  "bots.edit.userWorkspaces": "{count} workspace(s) allowed",
-  "bots.test": "Test",
-  "bots.bind": "Bind",
-  "bots.unbind": "Unbind",
-  "bots.delete": "Delete bot",
-  "bots.delete.description": "Remove this bot.",
-  "bots.deleteConfirmTitle": 'Delete bot "{name}"?',
-  "bots.deleteConfirmDescription":
-    "This removes the bot configuration, credentials, and binding state. This cannot be undone.",
-  "bots.bindCode": "Binding code",
-  "bots.bindHint": "Send {command} in a private bot chat.",
-  "bots.bindCodeExpires": "Bind code expires in {time}",
-  "bots.bindCodeExpired": "Bind code expired. Generate a new code.",
-  "bots.bindSuccess": "Bound successfully",
-  "bots.copyBindCommand": "Copy bind command",
-  "bots.bindCommandGuide":
-    "Copy the bind command below, then send it to the bot in a private chat.",
-  "bots.bindCommandStep.copy": "Copy the bind command",
-  "bots.bindCommandStep.openChat": "Open the private chat with the bot",
-  "bots.bindCommandStep.send": "Paste and send it to bind the current workspace",
-  "bots.bindCommandCopied":
-    "Bind command copied. Open the private bot chat, then paste and send it.",
-  "bots.bindCommandCopyFailed": "Failed to copy bind command: {error}",
-  "bots.loadFailed": "Failed to load bots: {error}",
-  "bots.saveSuccess": "Bot saved",
-  "bots.saveFailed": "Failed to save bot: {error}",
-  "bots.testFailed": "Bot test failed: {error}",
-  "bots.bindCodeCreated": "Binding code created",
-  "bots.bindCodeFailed": "Failed to create binding code: {error}",
-  "bots.unbindSuccess": "Bot unbound",
-  "bots.unbindFailed": "Failed to unbind bot: {error}",
-  "bots.deleteFailed": "Failed to delete bot: {error}",
-
-  // Welcome / Login
   "welcome.title": "Welcome to ZCode",
   "welcome.username": "Username",
   "welcome.password": "Password",
@@ -1417,54 +1069,7 @@ const enUS: Record<string, string> = {
   "app.workspace": "Project",
   "browser.title": "Browser",
   "browser.addressPlaceholder": "Enter a URL and press Enter",
-  "browser.permission.promptAriaLabel": "Site permission request",
-  "browser.permission.wantsToUse": "wants to use",
-  "browser.permission.siteInfo": "View site information",
-  "browser.permission.settings": "Site permissions",
-  "browser.permission.close": "Close",
-  "browser.permission.saved":
-    "Permissions updated. Reload the page to apply changes to active resources.",
-  "browser.permission.readError": "Could not load permissions.",
-  "browser.permission.saveError": "Could not save permission changes.",
-  "browser.permission.resetError": "Could not complete the permission reset.",
-  "browser.permission.retry": "Retry",
-  "browser.permission.unsupported": "Site permissions are available in the desktop browser.",
-  "browser.permission.reset": "Reset site permissions",
-  "browser.permission.resetDone": "Permissions reset. Reload the page to request access again.",
-  "browser.permission.allowOnce": "Allow once",
-  "browser.permission.allowAlways": "Allow on this site",
   "browser.permission.blockAlways": "Block",
-  "browser.permission.cancel": "Cancel",
-  "browser.permission.share": "Share",
-  "browser.permission.media": "camera and microphone",
-  "browser.permission.mediaVideo": "camera",
-  "browser.permission.mediaAudio": "microphone",
-  "browser.permission.mediaBoth": "camera and microphone",
-  "browser.permission.clipboardRead": "clipboard reading",
-  "browser.permission.geolocation": "location",
-  "browser.permission.notifications": "notifications",
-  "browser.permission.midi": "MIDI devices",
-  "browser.permission.idleDetection": "idle detection",
-  "browser.permission.speakerSelection": "audio output selection",
-  "browser.permission.windowManagement": "window management",
-  "browser.permission.storageAccess": "storage access",
-  "browser.permission.keyboardLock": "keyboard lock",
-  "browser.permission.fileSystem": "file access",
-  "browser.permission.deviceHid": "HID devices",
-  "browser.permission.deviceUsb": "USB devices",
-  "browser.permission.deviceSerial": "serial devices",
-  "browser.permission.deviceBluetooth": "Bluetooth devices",
-  "browser.permission.unknownCapability": "an unknown capability",
-  "browser.permission.screenShareTitle": "{origin} wants to share your screen",
-  "browser.permission.screenShareDescription":
-    "Choose the screen or window to share. This choice applies only to this session.",
-  "browser.permission.deviceTitle": "{origin} wants to connect a device",
-  "browser.permission.connect": "Connect",
-  "browser.permission.screenGroup.screen": "Entire Screen",
-  "browser.permission.screenGroup.window": "Window",
-  "browser.permission.stateAllow": "Allow",
-  "browser.permission.stateDeny": "Block",
-  "browser.permission.stateAsk": "Ask",
   "browser.back": "Back",
   "browser.forward": "Forward",
   "browser.reload": "Refresh",
@@ -1513,8 +1118,6 @@ const enUS: Record<string, string> = {
   "sidePane.expand": "Expand side pane",
   "sidePane.collapse": "Collapse side pane",
   "sidePane.togglePanel": "Toggle panel",
-  "sidePane.fullView.enter": "Enter full view",
-  "sidePane.fullView.exit": "Exit full view",
   "sidePane.fullView.openAnswer": "Show messages",
   "sidePane.fullView.minimize": "Minimize editor",
   "sidePane.fullView.restore": "Restore editor",
@@ -1590,13 +1193,6 @@ const enUS: Record<string, string> = {
   "sidePane.openFile.category": "Files",
   "sidePane.openFile.emptyQuery": "Type to search files",
   "sidePane.review": "Review",
-  "pluginUi.loading": "Loading plugin UI...",
-  "pluginUi.loadFailed": "Plugin UI failed to load.",
-  "pluginUi.retry": "Reload",
-  "pluginUi.pin": "Keep expanded",
-  "pluginUi.unpin": "Stop keeping expanded",
-  "pluginUi.openInSidePane": "Open in side pane",
-  "pluginUi.openedInSidePane": "Opened in side pane",
   "genUi.copyImage": "Copy image",
   "genUi.title": "Interactive view",
   "genUi.desktopOnly": "Open this interactive view in the desktop app",
@@ -1611,21 +1207,8 @@ const enUS: Record<string, string> = {
   "genUi.confirm": "Interactive view wants to send a message",
   "genUi.cancel": "Cancel",
   "genUi.send": "Send",
-  "genUi.incomplete": "This response did not finish. The interactive view was not loaded.",
-  "genUi.waiting": "Interactive view will appear when generation completes",
-  "genUi.invalid": "Invalid interactive view reference",
-  "genUi.reset": "Reset",
-  "genUi.original": "Preview original",
-  "genUi.submit": "Submit design changes",
   "genUi.from": "From interactive view {name}",
   "pluginUi.fromPlugin": "From plugin {name}",
-  "pluginUi.followUp.title": "A plugin wants to send a message as you",
-  "pluginUi.followUp.description": "From plugin {name}. You can edit it before sending.",
-  "pluginUi.followUp.send": "Send",
-  "pluginUi.followUp.cancel": "Cancel",
-  "pluginUi.modelContext.label": "Plugin context",
-  "pluginUi.modelContext.remove": "Remove plugin context",
-  "sidePane.pluginUi": "Plugin",
   "whiteboard.title": "Whiteboard",
   "whiteboard.defaultName": "Whiteboard",
   "whiteboard.nameLabel": "Whiteboard name",
@@ -2272,21 +1855,6 @@ const enUS: Record<string, string> = {
   "settings.source.pending": "Not connected",
   "settings.source.pendingDescription": "Device details update automatically after connecting",
   "workspaceSidebar.connecting": "Connecting",
-  "workspaceRuntime.starting.title": "Starting project…",
-  "workspaceRuntime.failed.title": "Failed to start “{workspace}”",
-  "workspaceRuntime.failed.reasonUnavailable":
-    "No specific reason was reported. Retry once; check logs if it keeps failing.",
-  "workspaceRuntime.failed.retry": "Retry",
-  "workspaceRuntime.notStarted.title":
-    "Not started (opening starts it; other projects are unaffected)",
-  "workspaceRuntime.notStarted.persistedSessions":
-    "{count} sessions on record, last active {activity} ago",
-  "workspaceRuntime.notStarted.noSessions": "No sessions yet; open it to create a task",
-  "workspaceRuntime.notStarted.open": "Open and start",
-  "workspaceSidebar.registry.showAll": "Show all projects ({count} more)",
-  "workspaceSidebar.registry.hideAll": "Hide projects not opened here",
-  "workspaceSidebar.registry.loadFailed": "Failed to read the project list: {reason}",
-  "workspaceSidebar.registry.retry": "Reload",
   "workspaceSidebar.notConnected": "Not connected",
   "workspaceSidebar.empty": "No projects yet. Open a project to get started.",
   "workspaceSidebar.unavailableLocalDirectory":
@@ -2296,166 +1864,6 @@ const enUS: Record<string, string> = {
   // Wording red line: this opens a browser-reachable workbench on this machine; it is NOT
   // "control the desktop app / take over the desktop session" — remote SSH/Docker targets the
   // desktop already has are not shared with the browser, so the UI must not promise them.
-  "remotePanel.entry.title": "Remote control",
-  "remotePanel.entry.status.off": "Off",
-  "remotePanel.entry.status.running": "Running",
-  // Restored in ce.4: once the connection plane landed, waiting finally has a producer —
-  // "service is running AND zero connected devices" (GET …/connections returns an empty array).
-  // Same meaning as upstream webRemoteControl.statusDetail.idle; wording is our own.
-  "remotePanel.entry.status.waiting": "Waiting for connection",
-  "remotePanel.title": "Remote control",
-  "remotePanel.subtitle": "Scan or open the link to use the workbench on this machine",
-  // Tabs (task-93): two different remote paths, side by side rather than merged.
-  // Naming red line: never call our path "self-hosted" in the UI — that is an implementation
-  // detail, not a user capability. The umbrella name stays "Remote control"; the two paths are
-  // "Web control" (a browser drives the workbench on this machine) and "Chat bot" (you talk to a
-  // bot inside a chat app). Keep clear of the sidebar's existing "Remote connection"
-  // (`remote.trigger`, i.e. connect out) — that one points the opposite way.
-  // "Chat bot" is chosen because it is literally the official English wording
-  // (`webRemoteControl.description` says "through chat bots") and shares no words with
-  // "Remote connection". The description names WeChat / Feishu / Telegram to disambiguate.
-  "remotePanel.tab.web": "Web control",
-  "remotePanel.tab.imBot": "Chat bot",
-  "remotePanel.imBot.description":
-    "Talk to a bot in WeChat, Feishu or Telegram and let it drive this project.",
-  "remotePanel.imBot.badge.disabled": "Not enabled",
-  "remotePanel.imBot.badge.enabling": "Enabling",
-  "remotePanel.imBot.badge.enabled": "Enabled",
-  "remotePanel.imBot.action.enable": "Enable",
-  // fix.2: the "server-side capability is not wired in yet" notice was removed together with its
-  // only producer — a missing channel now hides the whole tab (canRenderRemoteControlImBotTab in
-  // remoteControlPanelModel.ts), so the key would be unreachable. Keeping it would suggest a path
-  // that no longer exists.
-  "remotePanel.imBot.state.enabling": "Enabling…",
-  "remotePanel.imBot.state.requested":
-    "Enable requested, waiting for the server side; the bot sends and receives nothing until then.",
-  "remotePanel.imBot.state.enabled":
-    "Enabled: message the bot in your chat app to drive this project.",
-  "remotePanel.imBot.reminder.title": "Before you enable",
-  "remotePanel.imBot.reminder.account":
-    "An external account is required: the bot identity and credentials for WeChat, Feishu and Telegram are issued by those platforms, not by ZCode.",
-  "remotePanel.imBot.reminder.thirdParty":
-    "Messages and files go through the third-party platform's servers: what you send the bot and what it replies are not confined to this machine.",
-  "remotePanel.imBot.reminder.platformRecords":
-    "Those platform-side records are outside this machine's control; deleting local data does not delete them.",
-  // When it takes effect (spec §10 P4: a newly added channel needs a restart; acceptable, but
-  // must not be silent). Not phrased as "the config has not taken effect" — the user needs to
-  // know what to do now.
-  "remotePanel.imBot.restartNotice":
-    "After you add or enable a channel, inbound callbacks only work once the service is restarted; deleting a channel takes effect immediately.",
-  "remotePanel.imBot.confirm.title": "Enable the chat bot?",
-  "remotePanel.imBot.confirm.body":
-    "Once enabled, the bot sends messages and files to a third-party chat platform. Confirm these three points before continuing:",
-  "remotePanel.imBot.confirm.continue": "Enable anyway",
-  "remotePanel.badge.stopped": "Off",
-  "remotePanel.badge.stale": "Stopped",
-  "remotePanel.badge.starting": "Starting",
-  "remotePanel.badge.running": "Running",
-  "remotePanel.badge.stopping": "Stopping",
-  "remotePanel.badge.untrusted": "Not adopted",
-  "remotePanel.badge.failed": "Failed to start",
-  "remotePanel.advice.stopped":
-    "Turn it on and other devices can reach this machine's workbench in a browser.",
-  "remotePanel.advice.stale": "The previous service is gone. You can turn it on again.",
-  "remotePanel.advice.stale.pidDead":
-    "The previous service process exited. You can turn it on again.",
-  "remotePanel.advice.stale.portClosed": "The previous service is gone. You can turn it on again.",
-  "remotePanel.advice.stale.probeTimeout":
-    "Something is on that port but not responding. Turn it on again, or check the port first.",
-  "remotePanel.advice.starting": "Starting…",
-  "remotePanel.advice.stopping": "Stopping…",
-  "remotePanel.advice.running": "Open the link in a browser to use this machine's workbench.",
-  "remotePanel.advice.running.adopted":
-    "A workbench is already running on this machine; showing it here.",
-  "remotePanel.advice.untrusted":
-    "Another service owns that port, so it was not adopted. Try another port.",
-  "remotePanel.advice.failed": "Failed to start. Retry, or check the logs.",
-  "remotePanel.advice.failed.portTaken": "That port is already in use. Try another port.",
-  "remotePanel.advice.failed.spawnFailed":
-    "The service process could not start. Check the logs and retry.",
-  "remotePanel.advice.failed.probeTimeout":
-    "The service was not ready in time. Retry, or check the logs.",
-  "remotePanel.advice.failed.tokenUnreadable":
-    "The token file could not be read. Check its permissions and retry.",
-  // Wording fix after this batch's server hardening: do NOT offer "this machine only" as the
-  // no-token fallback — with trusted-proxy/registered-host signals present, loopback binding is
-  // refused too (packages/server/src/exposureGate.ts), so that would promise a way out that
-  // does not exist.
-  "remotePanel.advice.failed.nonLoopbackWithoutToken":
-    "Without a usable token it cannot listen beyond this machine. Restore the token file, or find out why it is empty.",
-  "remotePanel.action.none": "Unavailable",
-  "remotePanel.action.start": "Turn on",
-  "remotePanel.action.stop": "Stop",
-  "remotePanel.action.retry": "Retry",
-  "remotePanel.action.retryOtherPort": "Retry on another port",
-  "remotePanel.action.copyLink": "Copy link",
-  "remotePanel.action.copied": "Copied",
-  "remotePanel.action.copyFailed": "Copy failed",
-  // ce.4 connection plane: the token-rotation entry appears on the DESKTOP panel only
-  // (spec §6.5 decision ④). The UI gates it on "does the host provide the action" —
-  // absent means NOT rendered (not rendered as a disabled button).
-  "remotePanel.action.rotateToken": "Rotate token",
-  "remotePanel.action.rotatingToken": "Rotating…",
-  // Listen scope (spec §3.3): defaults to the local network, with a one-click switch back to loopback.
-  "remotePanel.listen.label": "Listen on",
-  "remotePanel.listen.loopback": "This machine only",
-  "remotePanel.listen.lan": "Local network",
-  "remotePanel.listen.portAuto": "Pick a free port",
-  "remotePanel.listen.customPort": "Custom port",
-  "remotePanel.listen.portLabel": "Port",
-  "remotePanel.listen.portPlaceholder": "Empty = pick a free port",
-  "remotePanel.listen.portInvalid":
-    "The port must be an integer from 1 to 65535; leave it empty to pick a free port.",
-  // Connected devices (spec §3.3 / §6.4). Empty and unreadable are two different facts:
-  // an empty array means nobody is connected; unreadable (null) means unknown, so we claim nothing.
-  "remotePanel.devices.title": "Connected devices",
-  "remotePanel.devices.empty": "No devices yet",
-  "remotePanel.devices.unknown": "Connected devices are not readable right now.",
-  "remotePanel.devices.revokeOne": "Disconnect",
-  "remotePanel.devices.revokeAll": "Disconnect all",
-  "remotePanel.devices.column.address": "Address",
-  "remotePanel.devices.column.role": "Role",
-  "remotePanel.devices.column.connectedAt": "Connected at",
-  "remotePanel.devices.column.userAgent": "Client",
-  "remotePanel.devices.role.terminalClient": "Browser",
-  "remotePanel.devices.role.trustedHost": "Trusted host",
-  "remotePanel.connection.title": "How to connect",
-  "remotePanel.connection.audience": "Phones and computers",
-  "remotePanel.connection.linkPending": "Preparing the link…",
-  "remotePanel.qr.alt": "Remote control QR code",
-  "remotePanel.qr.fallback": "Can't scan? Use the link",
-  "remotePanel.safety.title": "Safety",
-  "remotePanel.safety.lanExposure":
-    "Listening on the local network: anyone on the same network can try to connect. The token is the only barrier.",
-  "remotePanel.safety.tokenIsTheOnlyBarrier":
-    "The token is agent-level access: it can run commands and read or write files on this machine.",
-  "remotePanel.safety.linkIsCredential":
-    "The link and QR code are credentials themselves. Do not share them publicly or send screenshots.",
-  "remotePanel.safety.plainHttp":
-    "Plain http is for trusted local networks only; put TLS or a tunnel in front for anything wider.",
-  "remotePanel.confirm.startLan.title": "Listen on the local network?",
-  "remotePanel.confirm.startLan.body":
-    "Once on, anyone on the same network can try to connect to the workbench on this machine.\nThe token is the only barrier: whoever has it can run commands and read or write files on this machine.",
-  "remotePanel.confirm.startLan.continue": "Continue",
-  // Second confirmation for ce.4 write actions (spec §6.3).
-  "remotePanel.confirm.stop.title": "Stop the service?",
-  "remotePanel.confirm.stop.body":
-    "Every connected device will be disconnected and must scan or open the link again.",
-  "remotePanel.confirm.rotateToken.title": "Rotate the token?",
-  "remotePanel.confirm.rotateToken.body":
-    "Old links and QR codes stop working immediately, and everyone must reconnect.",
-  "remotePanel.confirm.revokeOne.title": "Disconnect this device?",
-  "remotePanel.confirm.revokeOne.body":
-    "That device is disconnected and must scan or open the link again.",
-  "remotePanel.confirm.revokeAll.title": "Disconnect all devices?",
-  "remotePanel.confirm.revokeAll.body":
-    "Every connected device will be disconnected and must scan or open the link again.",
-  // Always-on danger notice (spec §3.5; cannot be dismissed).
-  "remotePanel.danger.credentials": "Links and QR codes are credentials — do not share them.",
-  "remotePanel.danger.sharedToken":
-    "The token is a shared secret; rotating it reconnects everyone.",
-  "remotePanel.danger.noTls":
-    "Plain http is for trusted local networks only; use a TLS reverse proxy or tunnel across networks.",
   "workspaceSidebar.resizeSidebar": "Resize sidebar",
   "workspaceSidebar.showFileTree": "Show files",
   "workspaceSidebar.sshConnectionTitle": "SSH connection",
@@ -3185,14 +2593,6 @@ const enUS: Record<string, string> = {
   // ── task-73 Tool & Permissions section ──
   // Scope: global authorization policy (whether dangerous commands can be remembered, and
   // which commands count as dangerous). Per-resource enablement stays on each resource page.
-  "settings.toolPolicy.title": "Tools & Permissions",
-  "settings.toolPolicy.persistent.label": "Let dangerous commands be remembered for the project",
-  "settings.toolPolicy.persistent.description":
-    "When off, dangerous commands ask every time and previously remembered grants no longer apply. When on, they can be remembered, but only the exact command — never a whole family of commands.",
-  "settings.toolPolicy.persistent.behaviorChange":
-    "This upgrade turns it off by default: dangerous commands you previously remembered now ask again.",
-  "settings.toolPolicy.appliesToNewSessions":
-    "Applies to new sessions; sessions already open keep their current setting.",
   "settings.toolPolicy.toolSearch.label": "Tool search",
   "settings.toolPolicy.toolSearch.description":
     "When there are many tools, the model can search and load tool definitions on demand instead of fitting every definition into context. Auto prefers the model-side capability when supported and otherwise falls back to client-side search.",
@@ -3200,33 +2600,6 @@ const enUS: Record<string, string> = {
   "settings.toolPolicy.toolSearch.mode.auto": "Auto",
   "settings.toolPolicy.toolSearch.mode.native": "Model-side (requires support)",
   "settings.toolPolicy.toolSearch.mode.local": "Client-side search",
-  "settings.toolPolicy.list.title": "Dangerous commands",
-  "settings.toolPolicy.list.hint":
-    "Turning an entry off relaxes it: it is no longer treated as dangerous.",
-  "settings.toolPolicy.list.defaultsNotDeletable":
-    "Built-in entries can be turned off and on again; turn one off to remove it from effect.",
-  "settings.toolPolicy.entry.privilege": "{name} (privilege escalation)",
-  "settings.toolPolicy.entry.privilege.description":
-    "Any command escalated through it is treated as dangerous, whatever follows.",
-  "settings.toolPolicy.entry.executable.description":
-    "This command is never remembered by prefix — only the exact command is remembered.",
-  "settings.toolPolicy.entry.enable": "Turn {name} back on",
-  "settings.toolPolicy.entry.disable": "Turn {name} off",
-  "settings.toolPolicy.custom.title": "Custom dangerous commands",
-  "settings.toolPolicy.custom.executable.description": "Matched by command name.",
-  "settings.toolPolicy.custom.prefix.description":
-    "Matched by command prefix, covering every command under it.",
-  "settings.toolPolicy.custom.delete": "Delete {name}",
-  "settings.toolPolicy.custom.add.label": "Add a dangerous command",
-  "settings.toolPolicy.custom.add.description":
-    "Enter a command name (such as kubectl) or a command prefix (such as docker run). Adding one only makes things stricter; it never allows anything.",
-  "settings.toolPolicy.custom.add.placeholder": "docker run",
-  "settings.toolPolicy.custom.add.action": "Add",
-  "settings.toolPolicy.custom.invalid":
-    "Enter a command name or prefix, without quotes, pipes, or similar symbols.",
-  "settings.toolPolicy.custom.duplicate": "That entry is already in the list.",
-  "settings.toolPolicy.custom.tooMany":
-    "You have reached the limit for custom entries. Delete some first.",
   "settings.memory": "Memory",
   "settings.memory.workspaceMemory": "Workspace Memory",
   "settings.memoryDescription":
@@ -5871,11 +5244,6 @@ const enUS: Record<string, string> = {
   "chat.history.workingFor": "Working for {duration}",
   "chat.history.workedFor": "Worked for {duration}",
   "chat.history.worked": "Worked",
-  "chat.topicPreparation.preparing": "Preparing materials",
-  "chat.topicPreparation.waitingStop": "Waiting for the current run to stop",
-  "chat.topicPreparation.failed": "Material preparation failed",
-  "chat.topicPreparation.retry": "Retry",
-  "chat.history.topicInterrupted": "Interrupted by a new message",
   "chat.history.stopped": "Stopped",
   "chat.history.topicInterrupted": "Interrupted by a new message",
   "chat.topicPreparation.preparing": "Preparing materials",
@@ -6330,8 +5698,6 @@ const enUS: Record<string, string> = {
   "chat.toolCall.workflow.timeline.roster.door.list": "{count} more subagents · list them here",
   "chat.toolCall.workflow.timeline.roster.door.fold": "{count} more subagents · fold",
   // 门后名单末尾的那一行：被淘汰的子代理没有行，差额在这里说明（本仓的轻量 intl 无 ICU 复数）。
-  "chat.toolCall.workflow.timeline.roster.unlisted.one": "1 more agent not listed",
-  "chat.toolCall.workflow.timeline.roster.unlisted.many": "{count} more agents not listed",
   "chat.toolCall.workflow.timeline.ledge.earlier": "{count} earlier phase(s), scrolled out of view",
   "chat.toolCall.workflow.timeline.ledge.later": "{count} later phase(s), scrolled out of view",
   "chat.toolCall.workflow.timeline.scrollbar": "Timeline scroll position",
@@ -6357,15 +5723,8 @@ const enUS: Record<string, string> = {
   "chat.toolCall.workflow.digest.question": "{count} question",
   "chat.toolCall.workflow.digest.questions": "{count} questions",
   // ── Holes (docs/dynamic-workflow/presentation.md "Holes on the timeline", transcript-and-notifications.md "The hole row's live state") ──
-  "chat.toolCall.workflow.digest.hole": "{count} hole to fill",
-  "chat.toolCall.workflow.digest.holes": "{count} holes to fill",
   "chat.toolCall.workflow.card.hole": "{count} hole",
   "chat.toolCall.workflow.card.holes": "{count} holes",
-  "chat.toolCall.workflow.hole.waiting": "waiting",
-  "chat.toolCall.workflow.hole.head.title": "Hole “{name}” · filled by the agent · {time}",
-  "chat.toolCall.workflow.hole.head.title.untimed": "Hole “{name}” · filled by the agent",
-  "chat.toolCall.workflow.hole.open": "Open the fill of “{name}”",
-  // Kind words of the FillWorkflowHole row (same table as CreateWorkflow / AmendWorkflow).
   "chat.toolCall.workflow.hole.writing": "Filling hole",
   "chat.toolCall.workflow.hole.revising": "Revising hole fill",
   "chat.toolCall.workflow.hole.draft": "Hole draft",
@@ -6374,17 +5733,8 @@ const enUS: Record<string, string> = {
   "chat.toolCall.workflow.hole.filled": "Hole filled",
   "chat.toolCall.workflow.hole.phasesAdded": "{count} phases",
   // The notification row's expanded body.
-  "chat.toolCall.workflow.hole.stands.between":
-    "The hole stands after “{before}” and before “{after}”;",
-  "chat.toolCall.workflow.hole.stands.after": "The hole stands after “{before}”;",
-  "chat.toolCall.workflow.hole.stands.before": "The hole stands before “{after}”;",
   "chat.toolCall.workflow.hole.draftPath": "Draft",
   "chat.toolCall.workflow.hole.waited": "Waiting · {time}",
-  "chat.backgroundResult.workflow.hole.waiting": "Workflow waiting for code",
-  "chat.backgroundResult.workflow.hole.filled": "Hole filled",
-  "chat.backgroundResult.workflow.hole.left": "Workflow left a hole",
-  // The run pane.
-  "chat.toolCall.workflow.run.hole.waitingFor": "Waiting for the agent to fill it",
   "chat.toolCall.workflow.run.hole.filledAt": "Filled · {time}",
   // The confirmation window.
   "chat.permission.workflow.hole.title": "Fill this hole?",
@@ -6700,7 +6050,6 @@ const enUS: Record<string, string> = {
   "chat.toolCall.workflow.run.usage.value": "{tokens} tokens · {steps} steps",
   // 实例表撞界后卡与详情页各有的那一句：停的是每一步的**详情**，不是 run，
   // 它上面那些计数已经把表外的实例算进来了（docs/dynamic-workflow/presentation.md）。
-  "chat.toolCall.workflow.run.truncated": "Details shown for {shown} of {total} steps",
   "chat.toolCall.workflow.run.cancel": "Stop run",
   "chat.toolCall.workflow.run.cancelling": "Stopping…",
   "chat.toolCall.workflow.run.cancelDisabled": "Only a running workflow can be stopped.",
@@ -6731,48 +6080,6 @@ const enUS: Record<string, string> = {
   "chat.toolCall.workflow.run.rejection.resume.generic": "The run could not be resumed ({code}).",
   "chat.toolCall.workflow.run.resume": "Resume run",
   // "Save / run again" family (side pane header and completion card share one controller)
-  "chat.toolCall.workflow.saveRun.action": "Save",
-  "chat.toolCall.workflow.saveRun.announce.global": "Saved as a global workflow",
-  "chat.toolCall.workflow.saveRun.announce.project": "Saved to the project",
-  "chat.toolCall.workflow.saveRun.chip": "Saved",
-  "chat.toolCall.workflow.saveRun.chip.hint": "View in the workflow hub",
-  "chat.toolCall.workflow.saveRun.consequence":
-    "Writes {path}; afterwards it runs again by name from Automations › Workflows.",
-  "chat.toolCall.workflow.saveRun.description": "Description",
-  "chat.toolCall.workflow.saveRun.description.helper":
-    "When-to-use and arguments can be added later in the workflow hub.",
-  "chat.toolCall.workflow.saveRun.error.compile_failed":
-    "The script did not pass typecheck; nothing was written.",
-  "chat.toolCall.workflow.saveRun.error.generic": "Saving failed.",
-  "chat.toolCall.workflow.saveRun.error.invalid_name": "Only letters, digits and - _ .",
-  "chat.toolCall.workflow.saveRun.error.run_not_found":
-    "This run has no record here, so it cannot be saved directly.",
-  "chat.toolCall.workflow.saveRun.error.script_missing":
-    "This run did not keep its script, so use the path above.",
-  "chat.toolCall.workflow.saveRun.error.target_exists":
-    "A workflow of this name exists; confirm the overwrite and save again.",
-  "chat.toolCall.workflow.saveRun.error.write_error": "Writing failed; nothing was saved.",
-  "chat.toolCall.workflow.saveRun.lead": "Let ZCode refine and save it",
-  "chat.toolCall.workflow.saveRun.lead.hint":
-    "ZCode distills a reusable workflow for you, then asks you to confirm.",
-  "chat.toolCall.workflow.saveRun.lead.sending": "Handed to ZCode…",
-  "chat.toolCall.workflow.saveRun.lead.unsupported": "This agent cannot save directly.",
-  "chat.toolCall.workflow.saveRun.name": "Name",
-  "chat.toolCall.workflow.saveRun.name.helper": "Letters, digits, - _ . ; 64 characters at most",
-  "chat.toolCall.workflow.saveRun.name.invalid": "Only letters, digits and - _ .",
-  "chat.toolCall.workflow.saveRun.name.placeholder": "pr-layered-review",
-  "chat.toolCall.workflow.saveRun.or": "or save it as is",
-  "chat.toolCall.workflow.saveRun.overwrite":
-    "This project already has a workflow of this name; saving overwrites it. Its run records stay.",
-  "chat.toolCall.workflow.saveRun.runAgain": "Run again",
-  "chat.toolCall.workflow.saveRun.scope.remoteOnly":
-    "A remote project can only save into the project.",
-  "chat.toolCall.workflow.saveRun.shadowing": "{text}.",
-  "chat.toolCall.workflow.saveRun.starting": "Starting…",
-  "chat.toolCall.workflow.saveRun.submit": "Save as is",
-  "chat.toolCall.workflow.saveRun.submit.overwrite": "Overwrite and save as is",
-  "chat.toolCall.workflow.saveRun.submit.saving": "Saving…",
-  "chat.toolCall.workflow.saveRun.title": "Save workflow",
   "chat.toolCall.workflow.run.resumeHint":
     "Continue from where it stopped: finished steps are reused, interrupted steps run again.",
   // 「配置」弹层（docs/dynamic-workflow/presentation.md「The settings popover」）：改子代理模型与最大并发数，
@@ -6830,8 +6137,6 @@ const enUS: Record<string, string> = {
   "chat.toolCall.workflow.run.settings.model.noCatalog":
     "This agent has no model catalog; subagents stay on the session model.",
   "chat.toolCall.workflow.run.settings.limit": "Max concurrency",
-  "chat.toolCall.workflow.run.settings.limit.default": "default {n}",
-  "chat.toolCall.workflow.run.settings.limit.atDefault": "= default",
   "chat.toolCall.workflow.run.settings.limit.decrease": "Lower max concurrency",
   "chat.toolCall.workflow.run.settings.limit.increase": "Raise max concurrency",
   "chat.toolCall.workflow.run.settings.consequence.running":
@@ -6843,8 +6148,6 @@ const enUS: Record<string, string> = {
   "chat.toolCall.workflow.run.settings.consequence.errored":
     "Retries as a new run with these settings; finished steps are kept.",
   // 只改并发上限、而且运行正在跑：就地生效（docs/dynamic-workflow/concurrency.md）。
-  "chat.toolCall.workflow.run.settings.consequence.concurrencyLive":
-    "Applies to this run right away; no new run is started.",
   "chat.toolCall.workflow.run.settings.apply": "Apply",
   "chat.toolCall.workflow.run.settings.applying": "Applying…",
   "chat.toolCall.workflow.run.settings.rejection.not_found":
@@ -7264,22 +6567,6 @@ const enUS: Record<string, string> = {
   "chat.permission.workflow.subagentModel": "Subagents run on {model}",
   // 脚本给某些子代理点名了模型时（docs/dynamic-workflow/launch.md「Models the script names」）：那些
   // 名字不列（作者模型的选择），这一句只改口「默认」——它不再替每一个子代理说话。
-  "chat.permission.workflow.subagentModelDefault": "By default, subagents run on {model}",
-  // 确认窗里可调的两句（docs/dynamic-workflow/presentation.md「The confirmation window」）：句中的值
-  // 就是控件，所以句子被拆成控件前后的两截；改过的那一行句尾多一截「· 原为 X ↺」。
-  "chat.permission.workflow.settings.model.lead": "Subagents run on",
-  "chat.permission.workflow.settings.model.noCatalog": "Subagents stay on the session model",
-  "chat.permission.workflow.settings.model.noCatalogReason": "this agent has no model catalog",
-  "chat.permission.workflow.settings.model.leadDefault": "By default, subagents run on",
-  "chat.permission.workflow.settings.model.noCatalogDefault":
-    "By default, subagents stay on the session model",
-  "chat.permission.workflow.settings.limit.lead": "At most",
-  "chat.permission.workflow.settings.limit.trail": "subagents at once",
-  "chat.permission.workflow.settings.limit.none": "no limit of its own",
-  "chat.permission.workflow.settings.was": "was {value}",
-  "chat.permission.workflow.settings.reset": "Back to the proposed value",
-  // 改过设置后前两个选项换描述（docs/dynamic-workflow/launch.md「The options」）：会话免确认只管
-  // 「以后不再问」，调整只随这一次应答走。
   "chat.permission.workflow.allowOnce.adjusted": "Run once with the adjusted settings",
   "chat.permission.workflow.allowForSession.adjusted":
     "This run with the adjusted settings; later runs are not asked and carry their own",
@@ -7443,7 +6730,6 @@ const enUS: Record<string, string> = {
     "You're sending requests too quickly. Please try again later.",
   "zcode.error.providerBusiness.3001":
     "The request parameters are invalid. Check the input and try again.",
-  "zcode.error.providerBusiness.3007": "Captcha verification failed. Please try again.",
   "zcode.error.providerBusiness.3008":
     "The system is busy. Please switch models, upgrade your account, or try again later.",
   "zcode.error.providerBusiness.3009":
@@ -8311,9 +7597,6 @@ const enUS: Record<string, string> = {
   "settings.computerUse.composerEntry.saveFailed": "Failed to save: {error}",
   "settings.computerUse.pluginDisabledHint":
     "The Computer Use plugin is not enabled. Enable it in Plugins to use Computer Use.",
-  "settings.computerUse.unsupported.title": "Computer Use is unavailable here",
-  "settings.computerUse.unsupported.remoteDescription":
-    "Computer Use is not yet supported for SSH, WSL, Docker, or other remote environments. Switch to a local macOS or Windows workspace.",
   "settings.computerUse.unsupported.linuxDescription":
     "Computer Use is not yet supported on Linux desktops. Switch to a local macOS or Windows workspace.",
   "settings.computerUse.unsupported.badge": "Unavailable here",
@@ -8326,42 +7609,19 @@ const enUS: Record<string, string> = {
   "chat.highspeed.label": "Highspeed",
   "chat.highspeed.expiresAt": "Highspeed card expires at {time}",
   "chat.highspeed.modelLocked": "Model is locked while Highspeed is active",
-  "chat.highspeed.originalModel": "Original model: {model}",
   "chat.highspeed.remainingTime": "Time remaining: {time}",
   "chat.highspeed.generatedBy": "Generated by Highspeed",
   "chat.highspeed.shareAction": "Share",
   "chat.highspeed.viewAction": "View",
   "chat.highspeed.share": "Share this accelerated run",
   "chat.highspeed.shareFailed": "Could not share. Try again later.",
-  "chat.highspeed.savedDuration": "About {duration} saved",
-  "chat.highspeed.statusTag": "HighSpeed",
   "chat.highspeed.cardExpiredFallback":
     "The Highspeed card has expired. The rest of this turn will continue with the original model.",
   "chat.highspeed.requestFailedFallback":
     "Highspeed is temporarily unavailable. The rest of this turn will continue with the original model.",
-  "globalNotice.highspeed.title": "Highspeed run completed",
   "globalNotice.highspeed.summary": "{tokens} output tokens · {duration}s",
-  "globalNotice.highspeed.tagline": "Share a Highspeed moment",
-  "globalNotice.highspeed.sidebarTagline": "Share your speedup",
   "globalNotice.highspeed.share": "Share",
-  "globalNotice.highspeed.view": "View",
-  "globalNotice.highspeed.imageCopied": "Acceleration stats copied",
-  "globalNotice.highspeed.imageCopyFailed": "Could not copy image. Try again.",
-  "globalNotice.highspeed.textCopied": "Share text copied",
-  "globalNotice.highspeed.textCopyFailed": "Could not copy share text. Try again.",
-  "globalNotice.highspeed.copyImage": "Copy image",
-  "globalNotice.highspeed.badge": "ZCode & Coding Plan Exclusive Benefits",
-  "globalNotice.highspeed.standardTaskSpeed": "Standard generation speed",
   "globalNotice.highspeed.relativeTaskDuration": "Relative generation time",
-  "globalNotice.highspeed.speedSummary": "HighSpeed · {duration}",
-  "globalNotice.highspeed.lessWaiting": "{percent}% less waiting",
-  "globalNotice.highspeed.copySummary":
-    "I used the ZCode Highspeed card and saved {duration}s. Give it a try. Download ZCode https://zcode.z.ai",
-  "globalNotice.highspeed.imageSummary": "{tokens} tokens · {duration}s saved",
-  "globalNotice.highspeed.close": "Close Highspeed share card",
-  ...requestSecurityMessagesEnUS,
-
-  // ── CE 线增量键（社区版专属功能文案；官方底座之上追加，勿并入官方段）──
   "chat.toolbar.thoughtLevel.value.auto": "Auto",
   "chat.toolbar.thoughtLevel.auto.description":
     "Top level; drops one level on tool-continuation turns. Applies to new sessions.",

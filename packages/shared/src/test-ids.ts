@@ -819,3 +819,38 @@ export const TID_START_PLAN_RECOMMENDATION_DIALOG = "start-plan-recommendation-d
 
 /** 用户反馈的诊断日志授权开关 */
 export const TID_FEEDBACK_LOGS_OPT_IN = "feedback-logs-opt-in";
+
+
+// ---- 合併補回：HEAD 側遺失的導出 ----
+/** 侧边栏打开工作区按钮 */
+export const TID_WORKSPACE_OPEN_BUTTON = "workspace-open-button";
+
+/** 侧边栏工作区列表 */
+export const TID_WORKSPACE_LIST = "workspace-list";
+
+/** 侧边栏工作区条目（动态后缀为 workspacePath） */
+export const TID_WORKSPACE_ITEM = "workspace-item";
+
+/** 侧边栏关闭工作区按钮（动态后缀为 workspacePath） */
+export const TID_WORKSPACE_CLOSE = "workspace-close";
+
+/** 对话分区新建任务按钮 */
+export const TID_CONVERSATION_NEW_TASK = "conversation-new-task";
+
+/** 项目分区添加菜单按钮 */
+export const TID_PROJECT_ADD = "project-add";
+
+/** 侧边栏头像菜单剩余额度子菜单入口 */
+export const TID_SIDEBAR_USAGE_REMAINING_TRIGGER = "sidebar-usage-remaining-trigger";
+
+/** 侧边栏打开工作区文件树按钮（动态后缀为 workspacePath） */
+export const TID_WORKSPACE_FILE_TREE_BUTTON = "workspace-file-tree-button";
+
+/** v4 时间线空态占位 */
+export const TID_V4_TIMELINE_EMPTY = "v4-timeline-empty";
+
+/** v4 工作区 Hook 待审核提示条容器 */
+export const TID_V4_WORKSPACE_HOOK_PENDING_BANNER = "v4-workspace-hook-pending-banner";
+
+/** 侧栏会话项上下文菜单「在分屏打开」（仅桌面 shell，收尾） */
+export const TID_V4_TASK_OPEN_IN_SPLIT = "v4-task-open-in-split";

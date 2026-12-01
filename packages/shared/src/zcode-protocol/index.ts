@@ -4556,3 +4556,9 @@ export {
   type BotTopicHistoryBatch,
   type BotTopicMessage,
 } from "../bots.js";
+
+
+// ---- 合併補回：HEAD 側遺失的導出 ----
+export type ZCodeProviderRuntimeHeadersRequestReason = z.infer<
+  typeof zcodeProviderRuntimeHeadersRequestReasonSchema
+>;

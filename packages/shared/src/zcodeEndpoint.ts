@@ -1,4 +1,5 @@
 import type { ZCodeEnv } from "./env.js";
+declare const __ZCODE_ENDPOINT_ENV__: Record<string, string | undefined> | undefined;
 
 export const DEFAULT_ZCODE_ENDPOINT_ORIGIN = "https://zcode.z.ai";
 export const TEST_ZCODE_ENDPOINT_ORIGIN = "https://zcode.z.ai";
@@ -408,4 +409,30 @@ export function rewriteZCodeEndpointUrl(input: string | URL, endpointOrigin: str
   target.search = parsed.search;
   target.hash = parsed.hash;
   return target.toString();
+}
+
+
+// ---- 合併補回：HEAD 側遺失的導出 ----
+export function pickProductEndpointEnv(
+  env: Record<string, string | undefined>,
+): Record<string, string> {
+  const keys = [
+    "ZCODE_BASE_URL",
+    "ZCODE_ENDPOINT_ORIGIN",
+    "BIGMODEL_API_BASE_URL",
+    "ZAI_OAUTH_ORIGIN",
+    "ZAI_BUSINESS_BASE_URL",
+    "ZAI_OAUTH_CLIENT_ID",
+    "ZAI_OAUTH_APP_ID",
+  ];
+  return Object.fromEntries(
+    keys.flatMap((key) => (env[key]?.trim() ? [[key, env[key]!.trim()]] : [])),
+  );
+}
+
+export function readProductEndpointEnv(): Record<string, string | undefined> {
+  return {
+    ...(typeof __ZCODE_ENDPOINT_ENV__ === "undefined" ? {} : __ZCODE_ENDPOINT_ENV__),
+    ...pickProductEndpointEnv(typeof process === "undefined" ? {} : process.env),
+  };
 }

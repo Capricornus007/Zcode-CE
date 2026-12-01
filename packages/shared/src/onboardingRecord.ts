@@ -32,13 +32,13 @@ export const onboardingDecisionSchema = z.object({
   decidedAt: z.string().min(1),
 });
 
-const onboardingRecordFileV1Schema = z.object({
+export const onboardingRecordFileV1Schema = z.object({
   version: z.literal(1),
   deviceMid: z.string().min(1),
   entries: z.array(onboardingRecordEntrySchema),
 });
 
-const onboardingRecordFileV2Schema = z.object({
+export const onboardingRecordFileV2Schema = z.object({
   version: z.literal(2),
   deviceMid: z.string().min(1),
   entries: z.array(onboardingRecordEntrySchema),
@@ -59,3 +59,6 @@ export type OnboardingDecision = z.infer<typeof onboardingDecisionSchema>;
 export type OnboardingRecordEntryInput = Omit<OnboardingRecordEntry, "userId" | "uploadState">;
 
 export type OnboardingRecordFile = z.infer<typeof onboardingRecordFileSchema>;
+
+export type OnboardingRecordFileV1 = z.infer<typeof onboardingRecordFileV1Schema>;
+export type OnboardingRecordFileV2 = z.infer<typeof onboardingRecordFileV2Schema>;

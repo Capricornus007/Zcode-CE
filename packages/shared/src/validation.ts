@@ -2156,3 +2156,28 @@ export const zcodeSessionFileSchema = z.object({
   fileChanges: z.array(zcodePersistedFileChangeSchema).optional(),
   turnCheckpoints: z.array(zcodePersistedTurnCheckpointSchema).optional(),
 });
+
+
+// ---- 合併補回：HEAD 側遺失的導出 ----
+export const hostBotRemoteWorkspaceReconnectResultMessageSchema = z.object({
+  type: z.literal("bot-remote-workspace-reconnect-result"),
+  requestId: nonEmptyStringSchema,
+  ok: z.boolean(),
+  sessionId: nonEmptyStringSchema.optional(),
+  error: z.string().optional(),
+});
+
+export const hostBotRemoteWorkspaceConnectionStatusResultMessageSchema = z.object({
+  type: z.literal("bot-remote-workspace-connection-status-result"),
+  requestId: nonEmptyStringSchema,
+  ok: z.boolean(),
+  connected: z.boolean().optional(),
+  error: z.string().optional(),
+});
+
+export const hostBotRemoteWorkspaceRuntimePortMessageSchema = z.object({
+  type: z.literal("bot-remote-workspace-runtime-port"),
+  requestId: nonEmptyStringSchema,
+  ok: z.boolean(),
+  error: z.string().optional(),
+});

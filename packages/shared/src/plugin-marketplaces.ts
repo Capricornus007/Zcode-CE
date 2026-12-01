@@ -66,3 +66,14 @@ export const PUBLIC_STORE_MARKETPLACE_IDS = [ZCODE_OFFICIAL_PLUGIN_MARKETPLACE_I
 export function isPublicStoreMarketplaceId(id: string): boolean {
   return (PUBLIC_STORE_MARKETPLACE_IDS as readonly string[]).includes(id);
 }
+
+
+// ---- 合併補回：HEAD 側遺失的導出 ----
+/**
+ * Anthropic 维护的 Claude Code 插件目录。
+ *
+ * 来源：`anthropics/claude-plugins-official`（Apache-2.0）。它**不是本项目维护的市场**，
+ * 收录的是第三方插件；加它只为让用户能安装社区插件（Superpowers、context7 等），
+ * 不代表本项目对其内容做任何背书。
+ */
+export const CLAUDE_PLUGINS_OFFICIAL_MARKETPLACE_ID = "claude-plugins-official";

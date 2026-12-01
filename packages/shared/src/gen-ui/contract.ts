@@ -244,3 +244,40 @@ export const genUiModelContextSchema = z
     }
   });
 export type GenUiModelContext = z.infer<typeof genUiModelContextSchema>;
+
+
+// ---- 合併補回：HEAD 側遺失的導出 ----
+export function buildGenUiModelContext(entries: readonly GenUiStateEntry[]): string {
+  const selected: Array<{ path: string; state: unknown }> = [];
+  for (const entry of [...entries]
+    .sort((a, b) => a.path.localeCompare(b.path))
+    .slice(0, GEN_UI_STATE_MAX_ENTRIES)) {
+    const parsed = genUiWidgetStateSchema.safeParse(entry.state);
+    if (!parsed.success || parsed.data.modelContent === null) continue;
+    const next = { path: entry.path, state: parsed.data.modelContent };
+    if (
+      new TextEncoder().encode(JSON.stringify([...selected, next])).length >
+      GEN_UI_CONTEXT_MAX_BYTES
+    )
+      break;
+    selected.push(next);
+  }
+  return selected.length
+    ? `<untrusted_gen_ui_state>\n${JSON.stringify(selected).replaceAll("<", "\\u003c")}\n</untrusted_gen_ui_state>`
+    : "";
+}
+
+export function stripGenUiModelContext(content: string): string {
+  const match = /\n\n<untrusted_gen_ui_state>\n([^]*?)\n<\/untrusted_gen_ui_state>\s*$/u.exec(
+    content,
+  );
+  if (!match) return content;
+  try {
+    z.array(z.object({ path: genUiPathSchema, state: z.unknown() }).strict())
+      .max(GEN_UI_STATE_MAX_ENTRIES)
+      .parse(JSON.parse(match[1]!));
+    return content.slice(0, match.index);
+  } catch {
+    return content;
+  }
+}

@@ -5,10 +5,17 @@ export interface ConfirmDialogRequest {
   title: string;
   testId?: string;
   description?: string;
+  /** 已由调用方脱敏的只读代码，与说明分区展示。 */
+  codeBlock?: { code: string; language: string };
+  /**
+   * 说明可能很长（如停止远端服务前的运行中任务清单）：说明区限高滚动、长路径换行，标题与按钮保持可见。
+   * 只对默认确认框生效，未声明的调用方不受影响。
+   */
+  scrollableDescription?: boolean;
   /** E2E/可访问性使用的稳定业务语义，不依赖本地化标题文本。 */
   intent?: string;
   /** 特定业务弹框的稳定视觉规范；默认确认框不受影响。 */
-  presentation?: "automation-confirmation" | "yolo-confirmation";
+  presentation?: "automation-confirmation" | "source-server-boundary" | "yolo-confirmation";
   confirmLabel?: string;
   cancelLabel?: string;
   confirmVariant?: "default" | "destructive";
@@ -56,8 +63,7 @@ export const useConfirmDialogStore = create<ConfirmDialogState>((set, get) => ({
           resolve(choice);
         },
       };
-      // 请求方目标失效（切换任务、草稿换代）时只能撤销自己这一条，
-      // 不能结算后来打开的其他确认框，否则会把别人的确认当成取消。
+      // 目标失效只能关闭自己的请求，不能结算后来打开的其他确认框。
       const abort = () => {
         if (get().pendingRequest === pendingRequest) get().settleChoice("dismiss");
       };

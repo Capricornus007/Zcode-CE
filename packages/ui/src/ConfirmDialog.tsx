@@ -65,7 +65,7 @@ export function ConfirmDialogHost() {
   const open = Boolean(pendingRequest);
   const isAutomationConfirmation = displayedRequest?.presentation === "automation-confirmation";
   const isYoloConfirmation = displayedRequest?.presentation === "yolo-confirmation";
-  const cancelRef = useRef<HTMLButtonElement>(null);
+  const isSourceServerBoundary = displayedRequest?.presentation === "source-server-boundary";
   const confirmLabel =
     displayedRequest?.confirmLabel ?? intl.formatMessage({ id: "common.confirm" });
   const cancelLabel = displayedRequest?.cancelLabel ?? intl.formatMessage({ id: "common.cancel" });

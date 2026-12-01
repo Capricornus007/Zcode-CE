@@ -8,7 +8,6 @@ import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { useBotGroupMemberNames } from "@/hooks/useBotGroupMemberNames.js";
 import { useBotGroupTask } from "@/hooks/useBotGroupTask.js";
 import { BotGroupMemberNamesContext } from "@/v4/BotGroupMemberNamesContext.js";
-import { DeliveryContext } from "@/v4/botGroupDeliveryContext.js";
 
 /**
  * 群同步状态的任务级 Provider（装在 SessionPane 的会话面外层）。

@@ -13,7 +13,6 @@ import {
   WorkflowRunResultSections,
   WorkflowRunStatusHeader,
 } from "@/app-shell/WorkflowRunSidePaneSections.js";
-import { WorkflowRunPaneSaveSlots } from "@/app-shell/WorkflowRunPaneSaveSlots.js";
 import {
   useWorkflowRunPaneSettings,
   workflowRunTabScope,

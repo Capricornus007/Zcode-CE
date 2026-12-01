@@ -7,7 +7,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { DeliveryContext } from "@/v4/botGroupDeliveryContext.js";
 import { ConversationUserInputBubble } from "@/v4/ConversationUserInputBubble.js";
-import { pendingTopicPreparations } from "@/v4/topicPreparationRenderUnits.js";
 
 const EMPTY_ROWS: readonly ConversationRow[] = [];
 const EMPTY_PREPARATIONS: readonly Preparation[] = [];

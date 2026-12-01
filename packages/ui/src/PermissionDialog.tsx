@@ -23,7 +23,6 @@ import {
   MAX_PERMISSION_FEEDBACK_CHARS,
   PERMISSION_FULL_ACCESS_OPTION_ID,
 } from "@zcode/shared/zcode-protocol-v4";
-import { useYoloModeConfirmation } from "@/hooks/useConfirmDialog.js";
 import { Button } from "@/components/ui/button.js";
 import { cn } from "@/components/lib/utils.js";
 import { Textarea } from "@/components/ui/textarea.js";

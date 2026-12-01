@@ -133,6 +133,7 @@ export interface ICredentialStore {
 }
 
 export * from "./test-ids-workflow.js";
+export * from "./test-ids.js";
 export * from "./channels.js";
 export * from "./storage.js";
 export * from "./oauth.js";
@@ -427,3 +428,12 @@ export * from "./subagent-profile.js";
 export * from "./toolSearch.js";
 export * from "./log-redaction.js";
 export * from "./source-server/index.js";
+// ---- 合併補回：MERGE_HEAD 桶導出 ----
+export * from "./dangerousCommands.js";
+export * from "./liuren-pan.js";
+export * from "./qimen-pan.js";
+export type {
+  FileApplicationInfo,
+  FileApplicationTarget,
+  RemoteSessionReconnectedEvent,
+} from "./platform.js";

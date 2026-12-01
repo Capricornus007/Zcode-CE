@@ -127,7 +127,7 @@ export function WorkspaceArchivedTasksFlatSection({
             buildTaskWorkspaceKey(tab.workspacePath, tab.workspaceIdentity),
           )?.services.zcodeTaskService,
         }))}
-        onDeleted={removeTaskFromTaskCaches}
+        onDeleted={removeTaskFromTaskQueryCaches}
         onRefresh={refresh}
       />
       {items.length === 0 ? (
@@ -345,7 +345,7 @@ export function WorkspaceArchivedTasksFlatSection({
                                       });
                                       // 删除只发生在归档列表，不能把它当成“取消归档”写回普通列表。
                                       // 这里直接从 task caches 移除目标项，避免失效整表 query cache 导致列表闪空。
-                                      removeTaskFromTaskCaches({
+                                      removeTaskFromTaskQueryCaches({
                                         workspacePath: task.workspacePath,
                                         workspaceIdentity: task.workspaceIdentity,
                                         taskId: task.taskId,

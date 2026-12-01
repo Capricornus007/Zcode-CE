@@ -19,7 +19,6 @@ import type {
   IPlatformService,
   RemoteTarget,
   RemoteSessionClosedEvent,
-  RemoteSessionReconnectedEvent,
   SourceServerConnectionState,
   SourceServerManagementSnapshot,
   RemoteWorkspaceSessionEntry,
@@ -2214,59 +2213,11 @@ export function useRemoteWorkspaceHistory({
     [commitRemoteWorkspaceSessionMutation, intl, tabStoreApi],
   );
 
-  const handleRemoteWorkspaceSessionReconnected = useCallback(
-    (event: RemoteSessionReconnectedEvent) => {
-      const matchedTabs = tabStoreApi
-        .getState()
-        .tabs.filter(
-          (tab): tab is import("@/store/tabStore.js").WorkspaceTabState =>
-            isWorkspaceTab(tab) &&
-            tab.workspacePath === event.workspacePath &&
-            tab.workspaceIdentity === event.workspaceIdentity &&
-            (!tab.remoteSessionId || tab.remoteSessionId === event.previousSessionId),
-        );
-      if (matchedTabs.length === 0) return;
-      setReconnectingRemoteWorkspaceKeys((currentKeys) =>
-        updateRemoteWorkspaceRecoveringKeys(currentKeys, matchedTabs, false),
-      );
-      for (const tab of matchedTabs) {
-        clearRemoteWorkspaceConnectionState(buildWorkspaceSessionKey(tab));
-      }
-      setRemoteWorkspaceRecoveryByWorkspaceKey((current) => {
-        const next = { ...current };
-        for (const tab of matchedTabs) delete next[buildWorkspaceSessionKey(tab)];
-        return next;
-      });
-      unregisterRemoteWorkspaceSession(event.previousSessionId);
-      bindRemoteWorkspacePath(event.workspacePath, event.sessionId);
-      bindRemoteWorkspaceIdentity(event.workspaceIdentity, event.sessionId);
-      tabStoreApi.setState((state) => ({
-        tabs: state.tabs.map((tab) =>
-          isWorkspaceTab(tab) &&
-          tab.workspacePath === event.workspacePath &&
-          tab.workspaceIdentity === event.workspaceIdentity &&
-          (!tab.remoteSessionId || tab.remoteSessionId === event.previousSessionId)
-            ? { ...tab, remoteSessionId: event.sessionId }
-            : tab,
-        ),
-      }));
-    },
-    [tabStoreApi],
-  );
-
   useEffect(() => {
     return platform.onRemoteSessionClosed((event) => {
       void handleRemoteWorkspaceSessionClosed(event);
     });
   }, [handleRemoteWorkspaceSessionClosed, platform]);
-
-  useEffect(() => {
-    return (
-      platform.onRemoteSessionReconnected?.((event) => {
-        handleRemoteWorkspaceSessionReconnected(event);
-      }) ?? (() => {})
-    );
-  }, [handleRemoteWorkspaceSessionReconnected, platform]);
 
   const handleRemoteWorkspaceTabsClosed = useCallback(
     (workspaceKeys: string[]) => {

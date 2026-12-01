@@ -634,14 +634,14 @@ export function useComposerAttachments(
   }, [intl, scopeKey]);
 
   const addPreparedAttachments = useCallback(
-    (selectedAttachments: ChatComposerAttachment[]) => {
-      if (selectedAttachments.length === 0) return 0;
+    (selectedAttachments: ChatComposerAttachment[]): string[] => {
+      if (selectedAttachments.length === 0) return [];
       const current = readComposerAttachmentScope(scopeKey);
       const remainingSlots = MAX_CHAT_ATTACHMENTS - current.length;
       if (remainingSlots <= 0) {
         selectedAttachments.forEach(revokeChatComposerAttachment);
         showAttachmentLimitWarning();
-        return 0;
+        return [];
       }
       const accepted = selectedAttachments.slice(0, remainingSlots);
       selectedAttachments.slice(remainingSlots).forEach(revokeChatComposerAttachment);
@@ -681,14 +681,14 @@ export function useComposerAttachments(
       for (const item of items) {
         if (item.uploadStatus === "queued") enqueueUpload(scopeKey, item.id);
       }
-      // 接受数量是唯一判据：图片编辑器据此决定「已加入附件」还是提示没有接收方。
-      return items.length;
+      // 返回被接受的附件 id：图片编辑器据此判断「已加入附件」而非只比较数量。
+      return items.map((item) => item.id);
     },
     [commitScope, enqueueUpload, scopeKey, showAttachmentLimitWarning],
   );
 
   const addAttachmentFiles = useCallback(
-    (selectedFiles: File[]): number => {
+    (selectedFiles: File[]): string[] => {
       return addPreparedAttachments(
         selectedFiles.map((file) => {
           let localPath: string | undefined;
@@ -711,7 +711,7 @@ export function useComposerAttachments(
     // 图片标注导出的 PNG 要落进“当前”输入框：在 commit 阶段释放旧接收方，
     // 避免 passive effect 之前的回调写进刚被切走的草稿。
     return registerImageComposerTarget({
-      append: (file) => addAttachmentFiles([file]) === 1,
+      append: (file) => addAttachmentFiles([file]).length === 1,
     });
   }, [addAttachmentFiles, disabled, listenAddToChatEvents, scopeKey]);
 

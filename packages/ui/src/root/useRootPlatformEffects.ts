@@ -80,7 +80,7 @@ export function useRootPlatformEffects({
   ) => void;
   startNewTaskFromActiveWorkspace: (source: string) => void;
   openWorkspace: () => void;
-  openWorkspacePath: (workspacePath: string) => void;
+  openWorkspacePath: (workspacePath: string, activateOtherWindow?: boolean) => void | Promise<void>;
   allowOpenWorkspace?: boolean;
   isDesktop?: boolean;
   locale: ReturnType<typeof import("@/i18n/IntlProvider.js").useZCodeIntl>["locale"];
@@ -199,13 +199,6 @@ export function useRootPlatformEffects({
       logger.info("[Root] onFocusTab:", path);
       // 跨窗口打开由目标窗口完成项目接纳，避免只激活目录后留下未归类草稿。
       void openWorkspacePath(path, false);
-    });
-    const disposeNewTab = platform.onNewTab(() => {
-      logger.info("[Root] onNewTab");
-      setWorkspaceActionError(null);
-      // 新标签过去会打开工作区中间页，导致启动/快捷键都可能进入中间页。
-      // 现在新标签语义收敛为“打开工作区”动作，由 Root 决定目录选择或默认 workspace 兜底。
-      openWorkspace();
     });
     // 新建回调包含当前语言；同步更新订阅，避免快捷键展示切换语言前的错误提示。
     const disposeNewTask = platform.onNewTask(() => {

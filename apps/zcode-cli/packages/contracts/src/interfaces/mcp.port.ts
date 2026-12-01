@@ -481,6 +481,13 @@ export interface McpElicitationPort {
 export interface McpPort {
   /** 只读重算工作区准入并通知会话投影，不连接、不授权、不重放工具。 */
   refreshWorkspaceTrustAdmission?(reannounce?: boolean): Promise<void>;
+  /** 可信配置派生的稳定来源与现有连接代际。断线时不签发新页面凭证。 */
+  onAppConnectionInvalidated?(serverName: string, listener: () => void): () => void;
+  appConnectionSnapshot?(serverName: string): { identity: string; generation: number } | null;
+  /** 等待目标 server 已有连接任务；不重连、不等待其它 server，owner 失效后返回 null。 */
+  waitForAppConnection?(
+    serverName: string,
+  ): Promise<{ identity: string; generation: number } | null>;
   connectConfiguredServers(
     servers: Record<string, McpServerConfig>,
     options?: McpConnectOptions,

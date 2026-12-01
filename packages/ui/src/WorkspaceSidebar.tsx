@@ -433,19 +433,6 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebarComponent({
     () => workspaceRows.map((row) => row.workspacePath),
     [workspaceRows],
   );
-  const runtimeStateInputs = useMemo(
-    () =>
-      workspaceRows.map((row) => ({
-        workspaceKey: row.workspaceKey,
-        workspacePath: row.workspacePath,
-        ...(row.workspaceIdentity ? { workspaceIdentity: row.workspaceIdentity } : {}),
-        isRemote: Boolean(
-          row.tab?.remoteSessionId || row.tab?.remoteTarget || row.workspaceIdentity,
-        ),
-      })),
-    [workspaceRows],
-  );
-  const runtimeStates = useWorkspaceRuntimeStates(runtimeStateInputs);
   const areAllWorkspaceGroupsExpanded = useMemo(
     () =>
       workspacePaths.length > 0 && workspacePaths.every((path) => expandedWorkspacePaths.has(path)),
@@ -1696,11 +1683,6 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebarComponent({
                                             }
                                             onReconnectRemoteWorkspace={onReconnectRemoteWorkspace}
                                             onOpenFileTree={handleOpenWorkspaceFileTree}
-                                            runtimeState={
-                                              runtimeStates.get(row.workspaceKey) ?? "unknown"
-                                            }
-                                            persistedSessionCount={row.persistedSessionCount}
-                                            lastActivityAt={row.lastActivityAt}
                                             displayNameOverride={
                                               sharedSettings?.workspaceDisplayNames?.[
                                                 row.workspaceKey
@@ -1731,11 +1713,6 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebarComponent({
                                               handleShowMoreWorkspaceTasks(row.workspaceKey)
                                             }
                                             isRegistryDerived
-                                            runtimeState={
-                                              runtimeStates.get(row.workspaceKey) ?? "unknown"
-                                            }
-                                            persistedSessionCount={row.persistedSessionCount}
-                                            lastActivityAt={row.lastActivityAt}
                                             displayNameOverride={
                                               sharedSettings?.workspaceDisplayNames?.[
                                                 row.workspaceKey

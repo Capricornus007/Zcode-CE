@@ -15,8 +15,10 @@ import { logger } from "@/logger.js";
 import { useRemoteWorkspaceSessionStore } from "@/store/remoteWorkspaceSessionStore.js";
 import type { WorkspaceTabState } from "@/store/tabStore.js";
 import { buildTaskWorkspaceKey } from "@/lib/taskQueryCache.js";
-import { applyTaskQueryCacheMutation } from "@/store/taskQueryCacheStore.js";
-import { removeTaskFromTaskCaches } from "@/lib/taskListMetaSync.js";
+import {
+  applyTaskQueryCacheMutation,
+  removeTaskFromTaskQueryCaches,
+} from "@/store/taskQueryCacheStore.js";
 import { TaskListRemoteSyncHint } from "@/TaskListRemoteSyncHint.js";
 import { TaskListLoadingHint } from "@/TaskListLoadingHint.js";
 import { buildWorkspaceServiceLookup } from "@/lib/workspaceServiceResolver.js";

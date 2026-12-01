@@ -152,9 +152,6 @@ export const WorkspaceSidebarItem = memo(function WorkspaceSidebarItem({
   itemStyle,
   sortableBindings,
   isDragging = false,
-  runtimeState,
-  persistedSessionCount,
-  lastActivityAt,
   displayNameOverride,
   isRegistryDerived = false,
 }: {
@@ -191,11 +188,6 @@ export const WorkspaceSidebarItem = memo(function WorkspaceSidebarItem({
   itemStyle?: CSSProperties;
   sortableBindings?: SortableBindings;
   isDragging?: boolean;
-  /** §3.2：runtime 状态（"unknown" 或缺席时不显示任何「未启动」标识）。 */
-  runtimeState?: WorkspaceRuntimeState;
-  /** 持久层会话数（注册表事实）。 */
-  persistedSessionCount?: number | null;
-  lastActivityAt?: number | null;
   /** B′ 展示名：用户覆盖优先于 tab.label（仅展示，不影响身份/路径）。 */
   displayNameOverride?: string;
   /**
@@ -1184,11 +1176,6 @@ export const WorkspaceSidebarItem = memo(function WorkspaceSidebarItem({
             onArchiveTask={handleArchiveTask}
             onSetTaskUnread={handleSetTaskUnread}
             readOnlyReason={readOnlyReason}
-            runtimeState={runtimeState}
-            persistedSessionCount={persistedSessionCount}
-            lastActivityAt={lastActivityAt}
-            onStartRuntime={() => onStartDraftInWorkspace(tab.workspacePath, tab.workspaceIdentity)}
-            onRetryRuntime={() => onStartDraftInWorkspace(tab.workspacePath, tab.workspaceIdentity)}
           />
         </CollapsibleContent>
       </Collapsible>

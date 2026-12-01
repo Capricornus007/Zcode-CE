@@ -33,9 +33,6 @@ export const SortableWorkspaceSidebarItem = memo(function SortableWorkspaceSideb
   reconnectingRemoteWorkspaceLogsByWorkspaceKey,
   onReconnectRemoteWorkspace,
   onOpenFileTree,
-  runtimeState,
-  persistedSessionCount,
-  lastActivityAt,
   displayNameOverride,
 }: {
   tab: WorkspaceTabState;
@@ -67,10 +64,6 @@ export const SortableWorkspaceSidebarItem = memo(function SortableWorkspaceSideb
     workspaceIdentity?: string;
     workspaceRemoteSessionId?: string;
   }) => void;
-  /** §3.2 诚实未启动态：runtime 状态与持久层会话数（注册表事实）。 */
-  runtimeState?: WorkspaceRuntimeState;
-  persistedSessionCount?: number | null;
-  lastActivityAt?: number | null;
   /** B′ 展示名：透传给行组件，仅影响显示。 */
   displayNameOverride?: string;
 }) {
@@ -140,9 +133,6 @@ export const SortableWorkspaceSidebarItem = memo(function SortableWorkspaceSideb
       itemStyle={style}
       sortableBindings={sortableBindings}
       isDragging={isDragging}
-      runtimeState={runtimeState}
-      persistedSessionCount={persistedSessionCount}
-      lastActivityAt={lastActivityAt}
       displayNameOverride={displayNameOverride}
     />
   );

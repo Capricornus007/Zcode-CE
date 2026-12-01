@@ -201,7 +201,11 @@ import {
   mergeAutomationMutationToolDenylist,
   mergeOffPeakMutationToolDenylist,
 } from "#src/zcode-agent/automationToolPolicy.js";
-import { ZCODE_AGENT_RUNTIME_UNAVAILABLE_CODE } from "./zcodeAgent.js";
+import {
+  ZCODE_AGENT_RUNTIME_UNAVAILABLE_CODE,
+  ZCODE_PROVIDER_RUNTIME_HEADERS_CAPABILITY_MISSING_CODE,
+  ZCODE_PROVIDER_RUNTIME_HEADERS_UNAVAILABLE_CODE,
+} from "./zcodeAgent.js";
 import type {
   ZCodeProtocolRequestId,
   ModelSelection,
@@ -318,6 +322,7 @@ import type {
   ZCodeAgentConversationUnsubscribeParams,
   ZCodeAgentConnectionFlowParams,
   ZCodeAgentSessionsIndexSubscribeParams,
+  ZCodeAgentSessionCaptchaCapabilityParams,
   ZCodeAgentWorkspaceConfigSubscribeParams,
 } from "./zcodeAgent.js";
 import {
@@ -1427,6 +1432,35 @@ export function createZCodeAgentService(
   });
   const sessionEmitters = new Map<string, Emitter<ZCodeAgentServiceEvent>>();
   /**
+   * 当前存在「会话事件订阅者」的 sessionEventKey 集合（spec §4.4 的快速失败判据）。
+   *
+   * 由 getSessionEmitter 创建 Emitter 时挂上 first/last listener 回调维护
+   * （@zcode/rpc 的 EmitterOptions.onWillAddFirstListener / onDidRemoveLastListener）。
+   *
+   * 语义边界（勿当成「有渲染层」的同义词）：它只表达「有订阅者」。CE 当前的订阅者
+   * 包含 Bot 链路（zcodeTaskServiceAdapter.onDynamicTaskEvent → botsService.watchTaskStream），
+   * 而 Bot 无法完成验证码求解。因此该判据能拦住「完全无订阅者」，但拦不住
+   * 「有订阅者却无人能应答」——后者仍依赖 CLI 侧 180s 超时。见 130 spec §4.4。
+   */
+  const sessionsWithSessionEventSubscriber = new Set<string>();
+  /**
+   * 声明「本会话具备渲染验证码能力」的订阅者计数（spec §4.4 的第二道判据）。
+   *
+   * 为什么需要它（与上面的订阅探测是两件事，不可互相替代）：
+   * - 订阅探测解决「本端根本没有 UI」（无 pane 后台会话、纯 CLI）：
+   *   无订阅者时 emitSessionEvent 会静默丢弃，请求无人应答。
+   * - 能力注册解决「有订阅者但它不能求解验证码」：CE 当前的 Bot 链路
+   *   （zcodeTaskServiceAdapter.onDynamicTaskEvent → botsService.watchTaskStream）
+   *   就是一个订阅者，但 Bot 无法渲染/求解验证码。只靠订阅探测会让它绕过判定、
+   *   仍然悬挂到 CLI 侧 180s 超时。
+   *
+   * 每个会话一个 Emitter：多个组件同时声明同一会话时（例如会话面板与弹窗各持一份），
+   * 只有最后一个退订者才移除能力；用「首个订阅者加入 / 最后一个订阅者离开」两个回调表达，
+   * 不必再手工维护计数（Emitter 自己就持有 listeners 集合）。
+   */
+  const captchaCapabilityEmitters = new Map<string, Emitter<never>>();
+  const captchaCapableSessionKeys = new Set<string>();
+  /**
    * 已经记过"首次发放官方身份头"审计日志的 (pluginId, mcpKey, workspaceKey)。
    *
    * 存在理由：成功路径不能只记 debug——生产构建的最低级别是 Info，事后无法回答
@@ -2106,13 +2140,53 @@ export function createZCodeAgentService(
     }
   }
 
+  /** 该会话当前是否至少有一个能求解验证码的声明者。 */
+  function hasCaptchaCapableSessionSubscriber(key: string): boolean {
+    return captchaCapableSessionKeys.has(key);
+  }
+
+  /**
+   * 取得该会话的「验证码能力声明」通道。
+   *
+   * 订阅即声明、退订即撤销：能力的存在性完全由 Emitter 的 listeners 集合表达，
+   * 因此不需要独立的计数/集合去同步维护（少一处可能与实际订阅漂移的状态）。
+   * 返回的 Event 载荷为 never：该通道不承载数据。
+   */
+  function getCaptchaCapabilityEmitter(params: ZCodeAgentSessionCaptchaCapabilityParams) {
+    const key = sessionEventKey(params);
+    const existing = captchaCapabilityEmitters.get(key);
+    if (existing) {
+      return existing;
+    }
+    const created = new Emitter<never>({
+      onWillAddFirstListener: () => {
+        captchaCapableSessionKeys.add(key);
+      },
+      onDidRemoveLastListener: () => {
+        captchaCapableSessionKeys.delete(key);
+      },
+    });
+    captchaCapabilityEmitters.set(key, created);
+    return created;
+  }
+
   function getSessionEmitter(params: ZCodeAgentSessionTarget) {
     const key = sessionEventKey(params);
     const existing = sessionEmitters.get(key);
     if (existing) {
       return existing;
     }
-    const created = new Emitter<ZCodeAgentServiceEvent>();
+    const created = new Emitter<ZCodeAgentServiceEvent>({
+      // 只反映真实订阅者（emitter.event(...) 的调用），不反映「创建了 emitter」：
+      // getSessionEmitter 会被多处调用（含 workspace 级 fan-out），若按创建标记，
+      // 快速失败判定将永不触发。
+      onWillAddFirstListener: () => {
+        sessionsWithSessionEventSubscriber.add(key);
+      },
+      onDidRemoveLastListener: () => {
+        sessionsWithSessionEventSubscriber.delete(key);
+      },
+    });
     sessionEmitters.set(key, created);
     return created;
   }
@@ -4200,6 +4274,16 @@ export function createZCodeAgentService(
       emitter.dispose();
     }
     sessionEmitters.clear();
+    // Emitter.dispose() 只清 listeners，不会触发 onDidRemoveLastListener；
+    // 不同步清空会让订阅计数在 disposeAll 之后残留。
+    sessionsWithSessionEventSubscriber.clear();
+    // 能力声明同理：渲染层不会在 host 退出时逐个 dispose，必须由这里统一清空。
+    // Emitter 同样只清 listeners、不触发 last-listener 回调，所以两处都要清。
+    for (const emitter of captchaCapabilityEmitters.values()) {
+      emitter.dispose();
+    }
+    captchaCapabilityEmitters.clear();
+    captchaCapableSessionKeys.clear();
     for (const emitter of providerRuntimeHeadersWorkspaceEmitters.values()) {
       emitter.dispose();
     }
@@ -6436,6 +6520,10 @@ export function createZCodeAgentService(
       };
     },
 
+    onDynamicSessionCaptchaCapability(params) {
+      return getCaptchaCapabilityEmitter(params).event;
+    },
+
     onDynamicSessionEvent(params: ZCodeAgentSessionSubscribeParams) {
       const emitter = getSessionEmitter(params);
       return (listener) => {
@@ -6680,11 +6768,11 @@ export function createZCodeAgentService(
           });
           return undefined;
         });
-      const additionalDirectories = await readSessionDirectories(client, params);
+      const persistedDirectories = await readSessionDirectories(client, params);
       const taskMetaReadMs = Math.max(0, Math.round(performance.now() - taskMetaStartedAt));
       // X16：冷恢复的附加目录在 CLI 是订阅参数（一次性进入 runtime）。读设置失败不阻塞
       // 恢复——没有目录仍能打开会话，只是模型看不到附加范围。
-      const additionalDirectories = options?.resolveWorkspaceAdditionalDirectories
+      const configuredDirectories = options?.resolveWorkspaceAdditionalDirectories
         ? await options
             .resolveWorkspaceAdditionalDirectories(resolveWorkspaceKey(params))
             .then((list) => (list && list.length > 0 ? [...list] : undefined))
@@ -6698,6 +6786,7 @@ export function createZCodeAgentService(
               return undefined;
             })
         : undefined;
+      const additionalDirectories = configuredDirectories ?? persistedDirectories;
       const cliRequestStartedAt = performance.now();
       const result = await client.request(
         V4_METHODS.conversationSubscribe,
@@ -6720,9 +6809,8 @@ export function createZCodeAgentService(
           // Bug 根因：冷订阅过去只传 sessionId，CLI 只能从历史 session.path 反推
           // workspace 身份；该路径已可能被 path.resolve 改写。当前 attachment 才是权威来源。
           workspace: buildWorkspaceRef(params),
-          ...(additionalDirectories ? { additionalDirectories } : {}),
-          ...(resumeThoughtLevel ? { resumeThoughtLevel } : {}),
           ...(additionalDirectories !== undefined ? { additionalDirectories } : {}),
+          ...(resumeThoughtLevel ? { resumeThoughtLevel } : {}),
           ...(params.base ? { base: params.base } : {}),
           ...(params.visibility ? { visibility: params.visibility } : {}),
         },

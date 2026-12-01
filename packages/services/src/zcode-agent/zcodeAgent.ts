@@ -31,8 +31,8 @@ import type {
   ZCodeToolExecResource,
   ZCodeProcessChildProcess,
   ZCodeMcpListResult,
-  type WorkspaceMcpTrustDecision,
-  type ZCodeWorkspaceMcpTrustResult,
+  WorkspaceMcpTrustDecision,
+  ZCodeWorkspaceMcpTrustResult,
   ZCodePluginsListResult,
   ZCodePluginsOverviewResult,
   ZCodePluginsMarketplaceMutationResult,
@@ -1052,6 +1052,10 @@ export interface IZCodeAgentService {
   ): Promise<import("@zcode/shared").OffPeakControlResult>;
   /** 当前窗口全部本地 live task 的 CUA 权限观察；历史、远程与 replayable 不在此事件面。 */
   onDynamicCuaPermissionObservation(): Event<ZCodeAgentCuaPermissionObservation>;
+  /** 本地桌面窗口创建插件页面，不依赖 conversation 订阅。 */
+  onDynamicPluginUiToolResult(): Event<
+    PluginUiToolResultNotification & { workspacePath: string; workspaceIdentity?: string }
+  >;
   /**
    * sessions-index：只读 CLI 持久事实（exists/deleted + 摘要），供索引漂移校准。
    * 不恢复会话运行实例；旧 CLI 不提供该能力时缺席，调用方按能力探测跳过。

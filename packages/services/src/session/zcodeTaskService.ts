@@ -226,6 +226,7 @@ export interface IZCodeTaskService {
     deferPersistenceUntilFirstPrompt?: boolean;
     /** Bot/host 使用 v4 原生 createSession 建立 draft，再配置并发送。 */
     v4Create?: boolean;
+    permissionScope?: "session";
     /**
      * X16 附加目录：缺省时由 adapter 从 settingService 按 workspaceKey 解析（调度/机器人/闲时任务），
      * 显式传入优先。远端会话不注入 —— 目录是本机事实。

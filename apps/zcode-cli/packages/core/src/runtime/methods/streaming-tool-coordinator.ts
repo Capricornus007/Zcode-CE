@@ -231,11 +231,11 @@ export function createStreamingToolCoordinator(
       state.modelResponse = "";
       state.modelStepCount += 1;
       recordModelHistoryRound(state);
-      state.toolCallCount += streamedToolResults.length;
+      state.toolCallCount += settlement.streamedToolResults.length;
       // 合并修复：恢复请求依赖 assistant tool-call 与随后 tool result 成对出现。
       // 因此必须同步推进本轮 request history，不能只更新 canonical history。
       // 已编号的调用走统一构造函数，冷恢复对同一组 part 产出相同条目（含工具顺序）。
-      const toolBlocks = toolCalls.map(
+      const toolBlocks = settlement.toolCalls.map(
         (call): AssistantHistoryBlock => ({ kind: "tool", call }),
       );
       commitTurnRequestEntries(
@@ -243,7 +243,7 @@ export function createStreamingToolCoordinator(
         state.turnRequestState,
         hasOrderedAssistantHistoryBlocks(toolBlocks)
           ? buildAssistantEntries({ blocks: toolBlocks, model: options.model })
-          : [createRuntimeAssistantEntry("", toolCalls, undefined, options.model)],
+          : [createRuntimeAssistantEntry("", settlement.toolCalls, undefined, options.model)],
       );
       state.turnMachine = new TurnMachineImpl(state.turnMachine.receiveModelResponse(""));
 await executeToolCallsForModelStep.call(runtime, state, {
@@ -307,7 +307,7 @@ async function executeDuringStream(
   const toolCall: ToolCall = {
     id: options.toolCall.id as ToolCallId,
     input: options.toolCall.input,
-    name: toolName,
+    name: options.toolCall.name,
     ...(options.blockIndex !== undefined ? { blockIndex: options.blockIndex } : {}),
   };
   const partID = createPartId();

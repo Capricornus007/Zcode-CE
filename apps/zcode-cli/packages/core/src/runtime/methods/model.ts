@@ -39,6 +39,7 @@ import { isOutputTokenLimitFinishReason } from "./turn-output-token-continuation
 // 重植（3.15.1 升级整取 model.ts 时被官方版冲掉）：缓存稳定性 linter 与自适应思考档
 // 两个 CE 模块的运行时接线。
 import { trackProviderRequestStabilityForRuntime } from "../../model/cache-stability.js";
+import { sanitizeLoneSurrogates } from "../../model/sanitize-surrogates.js";
 import {
   isAdaptiveReasoningEnabled,
   requestEndsWithToolResult,

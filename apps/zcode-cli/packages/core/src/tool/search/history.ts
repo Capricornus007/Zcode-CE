@@ -68,7 +68,8 @@ export function projectToolReferences(
   const pending = mode === "local" ? new Set<string>() : undefined;
   const projected: RuntimeMessageEntry[] = [];
   const loadedToolCallIds = new Set<string>();
-  for (const entry of entries) {
+  let entry: RuntimeMessageEntry;
+  for (entry of entries) {
     if (pending && entry.kind !== "attachment" && entry.message.role === "assistant") {
       for (const name of pending) visible!.add(name);
       pending.clear();

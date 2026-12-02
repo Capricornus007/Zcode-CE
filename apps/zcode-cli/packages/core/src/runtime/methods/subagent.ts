@@ -1,6 +1,7 @@
 /* eslint-disable max-lines -- subagent runtime wiring 集中衔接 child runtime、tool pool、权限、MCP 与 activity watchdog，拆分需单独迁移。 */
 import { RESPOND_TO_COORDINATOR_TOOL_NAME } from "@zcode/contracts";
 import type { SubagentRunOptions } from "@zcode/contracts";
+import { PermissionService, defaultPermissionConfig } from "../../permission/service.js";
 import { resolveExecutionState } from "@zcode/shared";
 import {
   defaultScheduler,
@@ -591,7 +592,7 @@ function createSubagentOverrideModelFactory(
  */
 export function resolveSubagentPermissionMode(
   parentMode: AgentRuntimeInternal["config"]["mode"],
-  permissionMode: ExploreSubagentRuntimeRequest["permissionMode"],
+  permissionMode: "plan" | "auto" | undefined,
 ): AgentRuntimeInternal["config"]["mode"] {
   // auto 尚未实现、在权限服务里一律拒绝；父会话是 auto 时子会话保持 auto，任何声明都不能放宽它。
   if (parentMode === "auto") return "auto";

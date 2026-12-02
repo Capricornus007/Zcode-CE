@@ -26,6 +26,10 @@ import { buildToolExposure } from "../../tool/search/exposure.js";
 
 const COMPACT_TOOL_USE_DENIAL_MESSAGE = "Tool use is not allowed during compaction";
 const COMPACT_TOOL_USE_DENIAL_REASON = "compaction agent should only produce text summary";
+/** 摘要被输出上限截断的统一文案（吸收 pi：length 同样拒绝落盘）。 */
+export const COMPACT_SUMMARY_TRUNCATED_MESSAGE =
+  "Compact summary hit the output token limit and was truncated; discarded instead of persisted";
+
 // Compact summary 只需要 Read + 搜索控制入口 + MCP 目录；其他工具不参与摘要。
 const COMPACT_RESIDENT_TOOL_NAMES: ReadonlySet<string> = new Set(["Read"]);
 const COMPACT_TOOL_KEEP_MAX_COUNT = 100;

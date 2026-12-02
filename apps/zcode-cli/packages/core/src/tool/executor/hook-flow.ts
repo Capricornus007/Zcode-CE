@@ -248,6 +248,17 @@ const MISSING_ARTIFACT_STORE_REASON = "no artifact store";
  * 每次请求。现在单条超过 10000 字符先落盘，模型只看到外壳和预览（hooks.md「聚合规则」）。
  * 调用方先做官方 CUA 凭据过滤再调用这里，被过滤的 context 不会写进文件。
  */
+/**
+ * Hook 附加上下文按统一外壳拼装：每条独立编号，多行原样保留。
+ * 调用方已做官方 CUA 凭据过滤，这里只负责文案形状。
+ */
+export function formatHookAdditionalContexts(additionalContexts: string[]): string {
+  return [
+    "[Hook additional context]",
+    ...additionalContexts.map((context, index) => `#${index + 1}\n${context}`),
+  ].join("\n");
+}
+
 export async function formatToolHookAdditionalContexts(
   deps: ToolExecutorDeps,
   hookEventName: ToolHookEventName,

@@ -1,3 +1,4 @@
+import { LOCAL_TOOL_SEARCH_NAME } from "@zcode/contracts";
 import { LOCAL_TOOL_SEARCH_DESCRIPTION } from "./description.js";
 import {
   TOOL_SEARCH_NAME,

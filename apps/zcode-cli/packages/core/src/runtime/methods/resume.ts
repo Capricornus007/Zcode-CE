@@ -42,6 +42,7 @@ import {
   restoreWorkspaceFileRewindEntries,
 } from "./workspace-checkpoint-persistence.js";
 import { mainTurnCacheHitAggregateFromMessages } from "./turn-model-step-usage.js";
+import { resetProjectMemoryRecall } from "../helpers/project-memory-recall.js";
 import { refreshRestoredAnnouncements } from "./context-refresh.js";
 
 export function toScheduleState(

@@ -10,10 +10,7 @@ import {
 } from "@zcode/shared";
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import {
-  ensureSqliteSchemaMigrationTable,
-  SqliteSchemaMigrationChecksumError,
-} from "@zcode/shared/sqlite-migrations";
+import { SqliteSchemaMigrationChecksumError } from "@zcode/shared/sqlite-migrations";
 import { SqliteSessionMigrationError } from "./errors.js";
 import {
   backupSessionDatabaseBeforeMigration,
@@ -30,6 +27,12 @@ export const DEFAULT_SQLITE_STARTUP_LOCK_TIMEOUT_MS = 5_000;
 const SQLITE_BUSY = 5;
 const WAL_RETRY_INITIAL_DELAY_MS = 10;
 const WAL_RETRY_MAX_DELAY_MS = 200;
+// 同步路径的退避等待：Atomics.wait 不占用事件循环，用于同步持有连接的调用方（测试与 CLI）。
+const waitBuffer = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+function waitSync(delayMs: number): void {
+  Atomics.wait(waitBuffer, 0, 0, Math.max(1, Math.ceil(delayMs)));
+}
+type MigrationStep = SqliteMigrationProgress | { delayMs: number };
 
 export type SqliteMigrationPhase =
   | "checking"
@@ -83,8 +86,7 @@ export async function runSqliteSessionMigrationsAsync(
   options: AsyncSqliteMigrationOptions = {},
 ): Promise<void> {
   // 同步 SQLite 仅短暂等待一次；真正的启动等待让出事件循环，通知可以先 flush。
-  // 业务连接不能继承升级的一小时等待预算。迁移结束（含失败）恢复原有 5 秒策略。
-  db.exec(`pragma busy_timeout = ${ASYNC_NATIVE_BUSY_TIMEOUT_MS}`);
+  // 业务连接不能继承升级的一小时等待预算；generator 的 finally 恢复原有 5 秒策略。
   const steps = migrationSteps(
     db,
     dbPath,
@@ -94,8 +96,11 @@ export async function runSqliteSessionMigrationsAsync(
   let failed = false;
   try {
     for (const step of steps) {
-      if ("delayMs" in step)
-        await new Promise<void>((resolve) => setTimeout(resolve, step.delayMs));
+      if ("delayMs" in step) {
+        const { promise, resolve } = Promise.withResolvers<void>();
+        setTimeout(resolve, step.delayMs);
+        await promise;
+      }
       else if (step.phase === "failed") {
         try {
           await options.onProgress?.(step);
@@ -111,7 +116,6 @@ export async function runSqliteSessionMigrationsAsync(
     // 通知传输失败也会关闭 generator 的事务，不能将半迁移连接交给业务。
     try {
       steps.return();
-      db.exec(`pragma busy_timeout = ${DEFAULT_SQLITE_STARTUP_LOCK_TIMEOUT_MS}`);
     } catch (error) {
       if (!failed) throw error;
     }
@@ -125,38 +129,52 @@ function* migrationSteps(
   runOptions: SqliteSessionMigrationRunOptions,
 ): Generator<MigrationStep, void> {
   const startedAt = Date.now();
-  const deadline = startedAt + (options.lockWaitTimeoutMs ?? DEFAULT_SQLITE_MIGRATION_WAIT_MS);
-  let migration: DatabaseMigrationFacts | undefined;
-  let migrationId: string | undefined;
-  let progressError: unknown;
-  const progress = async (phase: SqliteMigrationPhase, extra: Partial<SqliteMigrationProgress> = {}) => {
-    try { await options.onProgress?.({ phase, elapsedMs: Date.now() - startedAt, ...(migration ? { migration: { ...migration } } : {}), ...extra }); }
-    catch (error) { progressError = error; throw error; }
-  };
-  const acquire = async (operation: () => void) => {
-    let waiting = false;
-    let delay = WAL_RETRY_INITIAL_DELAY_MS;
-    for (;;) {
-      try { operation(); return; } catch (error) {
+  const deadline = startedAt + lockTimeoutMs;
+  let migrationFacts: DatabaseMigrationFacts | undefined;
+  let transactionStarted = false;
+  let waitingReported = false;
+  let retryDelayMs = WAL_RETRY_INITIAL_DELAY_MS;
+  // 失败进度要报「哪一条迁移出错」；声明与 generator 的 catch 同级，不能放进 for 的块作用域。
+  let currentMigrationId: string | undefined;
+  const progress = (phase: SqliteMigrationPhase, extra: Partial<SqliteMigrationProgress> = {}): SqliteMigrationProgress => ({
+    phase,
+    elapsedMs: Date.now() - startedAt,
+    ...(migrationFacts ? { migration: { ...migrationFacts } } : {}),
+    ...extra,
+  });
+  // 拿锁：重试只让出事件循环（由调用方 await/sleep），不在这里阻塞；每个拿锁阶段独立报告。
+  function* acquire(operation: () => void): Generator<MigrationStep, void> {
+    while (true) {
+      try {
+        operation();
+        return;
+      } catch (error) {
         if (!isSqliteBusyError(error)) throw error;
-        const remaining = deadline - Date.now();
-        if (remaining <= 0) throw lockTimeoutError(error, dbPath);
-        if (!waiting) { waiting = true; await progress("waiting_for_lock"); }
-        await new Promise<void>((resolve) => setTimeout(resolve, Math.min(delay, remaining)));
-        delay = Math.min(WAL_RETRY_MAX_DELAY_MS, delay * 2);
+        const remainingMs = deadline - Date.now();
+        if (remainingMs <= 0) throw lockTimeoutError(error, dbPath);
+        if (!waitingReported) {
+          waitingReported = true;
+          yield progress("waiting_for_lock");
+        }
+        yield { delayMs: Math.min(remainingMs, retryDelayMs) };
+        retryDelayMs = Math.min(WAL_RETRY_MAX_DELAY_MS, retryDelayMs * 2);
       }
     }
-  };
+  }
   db.exec(`pragma busy_timeout = ${ASYNC_NATIVE_BUSY_TIMEOUT_MS}`);
   try {
-    await progress("checking");
+    yield progress("checking");
     db.exec("pragma foreign_keys = on");
-    await acquire(() => {
+    yield* acquire(() => {
       const current = readJournalMode(db);
       if (current === "wal" || isMemoryJournalMode(dbPath, current)) return;
       const mode = readJournalMode(db, true);
-      if (mode !== "wal" && !isMemoryJournalMode(dbPath, mode))
-        throw new SqliteSessionMigrationError(`SQLite refused WAL journal mode for ${dbPath}; received ${mode}`, { dbPath, kind: "sql_failed" });
+      if (mode !== "wal" && !isMemoryJournalMode(dbPath, mode)) {
+        throw new SqliteSessionMigrationError(
+          `SQLite refused WAL journal mode for ${dbPath}; received ${mode}`,
+          { dbPath, kind: "sql_failed" },
+        );
+      }
     });
     // 预检只决定展示；真正执行仍在拿锁后逐项核对，其他窗口完成后不会重复迁移。
     yield* acquire(() => {
@@ -166,7 +184,6 @@ function* migrationSteps(
         committedCount: 0,
       };
     });
-    yield progress("checking");
     // 升级前留一份文件级备份：整链回滚只保护「SQL 失败」，保护不了「迁完之后语义不对」。
     // 新建空库没有可丢的数据、已是最新库也没有可改的结构，都不复制文件（避免每次启动
     // 复制多 GB 会话库）。备份拿锁之前做，不占写锁。
@@ -204,6 +221,7 @@ function* migrationSteps(
         : null;
     let completed = 0;
     for (const migration of SQLITE_MIGRATIONS) {
+      currentMigrationId = migration.id;
       try {
         const checksum = migrationChecksum(migration.sql);
         const applied = readAppliedMigration(db, migration.id);
@@ -239,14 +257,33 @@ function* migrationSteps(
     if (migrationFacts) migrationFacts.committedCount = migrationFacts.executedCount;
     yield progress("ready");
   } catch (error) {
-    if (db.isTransaction) { try { db.exec("rollback"); } catch { /* 保留首个错误。 */ } }
-    const normalized = error instanceof MigrationChecksumError
-      ? new SqliteSessionMigrationError(error.message, { cause: error, dbPath, kind: "checksum_mismatch", migrationId: error.migrationId })
-      : normalizeMigrationError(error, dbPath, migrationId);
-    try { await progress("failed", { errorCode: normalized.kind, ...databaseStartupErrorDetails(normalized), migrationId: normalized.migrationId }); } catch { /* 通知失败不覆盖数据库错误。 */ }
-    // 通知端口的异常保留原始对象，不能被数据库错误包装或 close 掩盖。
-    throw error === progressError ? error : normalized;
-  } finally { if (db.isOpen) db.exec(`pragma busy_timeout = ${DEFAULT_SQLITE_STARTUP_LOCK_TIMEOUT_MS}`); }
+    // 先回滚，再通知失败；通知不能让业务看到仍在事务内的 failed。
+    if (transactionStarted && db.isTransaction) {
+      try {
+        db.exec("rollback");
+      } catch {
+        /* 关闭连接时恢复，保留原始异常。 */
+      }
+    }
+    transactionStarted = false;
+    const normalized = normalizeMigrationError(error, dbPath, currentMigrationId);
+    yield {
+      ...progress("failed"),
+      errorCode: normalized.kind,
+      ...databaseStartupErrorDetails(normalized),
+      migrationId: normalized.migrationId,
+    };
+    throw normalized;
+  } finally {
+    if (transactionStarted && db.isTransaction) {
+      try {
+        db.exec("rollback");
+      } catch {
+        /* 调用方关闭连接，保留原始异常。 */
+      }
+    }
+    if (db.isOpen) db.exec(`pragma busy_timeout = ${DEFAULT_SQLITE_STARTUP_LOCK_TIMEOUT_MS}`);
+  }
 }
 
 function isSqliteBusyError(error: unknown): boolean {

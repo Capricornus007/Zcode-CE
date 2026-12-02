@@ -7,6 +7,8 @@ import {
   SESSION_SOFT_DELETE_OUTCOME_MIGRATION_SQL,
 } from "./migrations/0023-session-soft-delete-outcome.js";
 import { SESSION_DATABASE_IDENTITY_MIGRATION_SQL } from "./migrations/0024-session-database-identity.js";
+import { OFFICIAL_GLM_SELECTION_MIGRATION_SQL } from "./migrations/0021-official-glm-selection.js";
+import { BACKFILLED_SESSION_REASONING_MIGRATION_SQL } from "./migrations/0022-backfilled-session-reasoning.js";
 import {
   applySessionPermanentDeletionMigration,
   SESSION_PERMANENT_DELETION_MIGRATION_SQL,
@@ -17,6 +19,8 @@ interface SqliteMigration {
   appVersion: string;
   id: string;
   sql: string;
+  /** 表级备份与展示要列出受影响表；CE runner 自己读它，不依赖官方 shared runner。 */
+  touchedTables?: readonly string[];
   /**
    * 结构已存在但账本未记账时的幂等执行入口（0023/0025）。
    *

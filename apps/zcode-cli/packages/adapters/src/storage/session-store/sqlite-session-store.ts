@@ -1,4 +1,3 @@
-import type { MigrationResult } from "@zcode/shared/sqlite-migrations";
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import * as permissionFullAccessRepository from "./repositories/permission-full-access.js";
@@ -247,7 +246,6 @@ export class SqliteSessionStore
     db: DatabaseSync,
     dbPath: string,
     options: SqliteSessionStoreOptions,
-    readonly migrationResult: MigrationResult,
   ) {
     this.db = db;
     this.dbPath = dbPath;
@@ -260,13 +258,14 @@ export class SqliteSessionStore
       options.startupLockTimeoutMs ?? DEFAULT_SQLITE_STARTUP_LOCK_TIMEOUT_MS;
     let db: DatabaseSync;
     try {
-      ensureParentDir(this.dbPath);
-      maybeThrowStorageFsFault({ operation: "sqliteOpen", path: this.dbPath });
-      // 多个本地或远程 Agent 会共享同一个 session DB；timeout 必须在执行首条
-      // PRAGMA 前生效，否则并发启动会在 migration prelude 直接抛 database is locked。
-      this.db = new DatabaseSync(this.dbPath, { timeout: startupLockTimeoutMs });
+      if (dbPath !== ":memory:") {
+        maybeThrowStorageFsFault({ operation: "mkdir", path: dirname(dbPath) });
+        await mkdir(dirname(dbPath), { recursive: true });
+      }
+      maybeThrowStorageFsFault({ operation: "sqliteOpen", path: dbPath });
+      db = new DatabaseSync(dbPath, { timeout: startupLockTimeoutMs });
       // 官方留下删除凭据时，0025 的触发器会把写入换成可解释错误；守卫只包写语句。
-      guardSessionStoreWrites(this.db);
+      guardSessionStoreWrites(db);
     } catch (error) {
       throw new SqliteSessionMigrationError(`Failed to open SQLite session database at ${dbPath}`, {
         cause: error,
@@ -275,10 +274,12 @@ export class SqliteSessionStore
       });
     }
     try {
-      if (startupToken !== deferredStartup)
-        runSqliteSessionMigrations(this.db, this.dbPath, startupLockTimeoutMs, {
-          backupRootDir: options.backupRootDir,
-        });
+      const migration = await runSqliteSessionMigrationsAsync(
+        db,
+        dbPath,
+        migrationOptions ?? { lockWaitTimeoutMs: startupLockTimeoutMs },
+      );
+      return new SqliteSessionStore(db, dbPath, options);
     } catch (error) {
       try { db.close(); } catch { /* 关闭失败不能覆盖迁移错误。 */ }
       throw error;
@@ -289,23 +290,7 @@ export class SqliteSessionStore
     options: SqliteSessionStoreOptions = {},
     migrationOptions: AsyncSqliteMigrationOptions = {},
   ): Promise<SqliteSessionStore> {
-    // 未迁移的实例只保留在这个工厂内部；所有 Repo/业务只可能拿到 COMMIT 后的连接。
-    const store = new SqliteSessionStore(options, deferredStartup);
-    try {
-      await runSqliteSessionMigrationsAsync(store.db, store.dbPath, {
-        ...migrationOptions,
-        backupRootDir: migrationOptions.backupRootDir ?? options.backupRootDir,
-      });
-      return store;
-    } catch (error) {
-      // close 也可能因 IO 失败；迁移的原始 cause 才是用户应处理的原因。
-      try {
-        store.close();
-      } catch {
-        /* 保留原始迁移失败。 */
-      }
-      throw error;
-    }
+    return SqliteSessionStore.open(options, migrationOptions);
   }
 
   getDatabasePath(): string {

@@ -75,9 +75,11 @@ export function buildContextManagementSection(): ContextSection {
  * output style 指令段。与 runtime reminder 的差别：这里是请求构建期的持久段（source 键
  * `output_style_instructions`），清除风格时由 runtime 追加 reset reminder，这里只渲染激活中的风格。
  */
-export function buildOutputStyleSection(outputStyle: OutputStylePromptConfig): ContextSection | null {
-  const activePrompt = outputStyle.prompt.trim();
-  if (!activePrompt) return null;
+export function buildOutputStyleSection(
+  outputStyle: OutputStylePromptConfig | undefined,
+): ContextSection | null {
+  const activePrompt = outputStyle?.prompt.trim();
+  if (outputStyle === undefined || !activePrompt) return null;
   const content = `# Output Style: ${outputStyle.name}\n${activePrompt}`;
   return {
     name: "Output Style Instructions",

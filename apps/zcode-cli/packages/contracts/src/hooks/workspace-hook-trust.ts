@@ -1,5 +1,6 @@
 // Modified by ZCode: 自上游 zai-org/ZCode v4.0.0 (a4b44451, Apache-2.0) 并入本波安全/稳定性修复（详见 docs/development/upstream-sync.md）。
 import { z } from "zod";
+import { HookOnErrorSchema } from "./index.js";
 
 export const WORKSPACE_HOOK_DIGEST_SCHEMA_VERSION = 1 as const;
 export const WORKSPACE_HOOK_REVIEW_TIMEOUT_MS = 10 * 60 * 1000;
@@ -250,6 +251,7 @@ const canonicalEntryBaseShape = {
   resolvedTimeoutMs: positiveIntegerSchema,
   resolvedMaxOutputBytes: positiveIntegerSchema,
   statusMessage: nonEmptyStringSchema.optional(),
+  onError: HookOnErrorSchema.optional(),
   scriptEntry: workspaceHookScriptEntrySchema.optional(),
   sourceRootEnabled: z.boolean(),
   declarationEnabled: z.boolean(),

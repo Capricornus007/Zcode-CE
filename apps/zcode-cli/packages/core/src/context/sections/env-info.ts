@@ -121,7 +121,11 @@ export function buildEnvironmentAnnouncement(
     previous.platform !== next.platform ||
     previous.shell !== next.shell ||
     previous.osVersion !== next.osVersion;
-  if (full) return { content: buildEnvInfoContent(next), environment: { full, snapshot: next } };
+  if (full)
+    return {
+      content: buildEnvInfoContent(next, undefined, next.additionalWorkingDirectories),
+      environment: { full, snapshot: next },
+    };
   const lines = [ENVIRONMENT_UPDATE_HEADING];
   if (previous.cwd !== next.cwd) {
     lines.push(` - ${WORKING_DIRECTORY_LABEL}: ${next.cwd} (was ${previous.cwd})`);

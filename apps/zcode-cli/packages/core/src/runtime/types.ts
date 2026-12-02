@@ -932,6 +932,8 @@ export interface RuntimeModelStreamSnapshot {
   text: string;
   /** 按到达顺序的文字块；`text` 是它们的直接拼接。每块带 blockIndex。 */
   textBlocks?: ModelTextContentBlock[];
+  /** 当前轮之前的服务端内置工具轮，按到达顺序。 */
+  providerToolRounds?: readonly ProviderToolRound[];
 }
 
 export interface StreamedToolExecutionResult {

@@ -14,7 +14,6 @@ export interface SkillRootResolutionOptions {
   /** 会话附加目录（X16）：其下的 `.zcode/skills`、`.agents/skills` 与主 workspace 同等发现。 */
   additionalDirectories?: readonly string[];
   homeDirectory?: string;
-  additionalDirectories?: readonly string[];
   extraRoots?: string[];
   extraResolvedRoots?: SkillRoot[];
   includeZcodeSkills?: boolean;

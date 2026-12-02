@@ -2,6 +2,7 @@ import { Output, jsonSchema } from "ai";
 import type { ModelToolChoice } from "@zcode/contracts";
 import type { EnvRecord } from "./model-execution.js";
 import { toolSearchHeaders } from "./tool-search.js";
+import { withoutContextOwnedModelHeaders } from "./model-request-headers.js";
 import { toAiSdkMessages } from "./transform.js";
 import { toAiSdkTools } from "./tool-transform.js";
 import type {
@@ -11,7 +12,6 @@ import type {
   ResolvedAiSdkModel,
 } from "./runner-runtime.js";
 import { createModelRequestAttributionHeaders, type ModelStatusContext } from "./runner-status.js";
-import { toolSearchHeaders } from "./tool-search.js";
 
 type ExperimentalIncludeWithResponseBody = {
   requestBody?: boolean;
@@ -67,7 +67,6 @@ export function createGenerateTextOptions(input: {
       providerOptions,
       providerKind: input.resolved.providerKind,
       inputFormat: input.resolved.properties?.inputFormat,
-      toolSearchEnabled: input.request.toolSearchEnabled,
     }),
     tools: toAiSdkTools(input.request.tools, {
       toolSearchEnabled: input.request.toolSearchEnabled,
@@ -75,7 +74,6 @@ export function createGenerateTextOptions(input: {
       modelId: input.resolved.modelId,
       requiresMfjsToolSchema: input.resolved.properties.requiresMfjsToolSchema,
       supportsNativeWebSearch: input.resolved.properties.supportsNativeWebSearch,
-      toolSearchEnabled: input.request.toolSearchEnabled,
     }),
     toolChoice: toAiSdkToolChoice(input.request.toolChoice),
     temperature: input.request.temperature,
@@ -132,7 +130,6 @@ export function createStreamTextOptions(input: {
       providerOptions,
       providerKind: input.resolved.providerKind,
       inputFormat: input.resolved.properties?.inputFormat,
-      toolSearchEnabled: input.request.toolSearchEnabled,
     }),
     tools: toAiSdkTools(input.request.tools, {
       toolSearchEnabled: input.request.toolSearchEnabled,
@@ -140,7 +137,6 @@ export function createStreamTextOptions(input: {
       modelId: input.resolved.modelId,
       requiresMfjsToolSchema: input.resolved.properties.requiresMfjsToolSchema,
       supportsNativeWebSearch: input.resolved.properties.supportsNativeWebSearch,
-      toolSearchEnabled: input.request.toolSearchEnabled,
     }),
     toolChoice: toAiSdkToolChoice(input.request.toolChoice),
     temperature: input.request.temperature,

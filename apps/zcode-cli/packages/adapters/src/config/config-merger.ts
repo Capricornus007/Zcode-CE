@@ -40,6 +40,12 @@ const NESTED_FIELD_MERGERS: Record<
 > = {
   commandOverrides: (previous, next) =>
     next.commandOverrides ? { ...previous.commandOverrides, ...next.commandOverrides } : undefined,
+  compact: (previous, next) =>
+    next.compact ? { ...previous.compact, ...next.compact } : undefined,
+  dangerousCommandPolicy: (previous, next) =>
+    next.dangerousCommandPolicy && Object.keys(next.dangerousCommandPolicy).length > 0
+      ? { ...previous.dangerousCommandPolicy, ...next.dangerousCommandPolicy }
+      : undefined,
   features: (previous, next) =>
     next.features ? { ...previous.features, ...next.features } : undefined,
   hooks: (previous, next) =>

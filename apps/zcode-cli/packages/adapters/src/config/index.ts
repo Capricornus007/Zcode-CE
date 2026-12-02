@@ -291,6 +291,11 @@ export class ConfigPortImpl implements ConfigPort {
       memory: {
         use: this.store.get(ConfigKey.MemoryUse) ?? DefaultConfig.memory.use,
       },
+      compact: {
+        domainInstructions:
+          this.store.get(ConfigKey.CompactDomainInstructions) ??
+          DefaultConfig.compact.domainInstructions,
+      },
       mcp: {
         servers: this.store.get(ConfigKey.McpServers) ?? DefaultConfig.mcp.servers,
       },
@@ -407,6 +412,8 @@ function getDefaultValue(key: ConfigKey): unknown {
       return defaults.features.mcp;
     case ConfigKey.MemoryUse:
       return defaults.memory.use;
+    case ConfigKey.CompactDomainInstructions:
+      return defaults.compact.domainInstructions;
     case ConfigKey.McpServers:
       return defaults.mcp.servers;
     case ConfigKey.PluginsEnabled:

@@ -1,4 +1,11 @@
-import type { Model, ModelToolContract, TraceContext } from "../deps.js";
+import type {
+  ExecutableToolCall,
+  Model,
+  ModelToolContract,
+  ToolCall,
+  ToolExecutionResult,
+  TraceContext,
+} from "../deps.js";
 import {
   TOOL_SEARCH_NAME,
   type AgentTelemetryCausation,
@@ -87,24 +94,31 @@ export function captureProjectMemoryAgentContext(
   };
 }
 
-export function prepareProjectMemoryAgentRequest(
+/** Memory Agent 的初始 entries：Main 的 provider entries 加 prompt。 */
+export function projectMemoryAgentEntries(
   context: ProjectMemoryAgentContext,
   prompt: string,
+): RuntimeMessageEntry[] {
+  // 与 prepareRuntimeProviderRequest 追加 prompt 的形态相同，第一轮请求逐字节不变。
+  return [...context.providerEntries, { message: { role: "user", content: prompt } }];
+}
+
+/** 用 Main 的渲染器从 entries 生成 Memory 请求（MCS、并入 tool_result、ToolSearch 暴露、cache control）。 */
+export function renderProjectMemoryAgentRequest(
+  context: ProjectMemoryAgentContext,
+  entries: readonly RuntimeMessageEntry[],
 ) {
-  // Memory 与主请求共用同一套曝光决策：只传已过滤的控制入口 + 显式 prompt，
-  // 让它对历史 tool_reference 的投影与主请求一致（这里解析结果恒为 off）。
   return prepareRuntimeProviderRequest(
     {
       config: { midConversationSystem: context.midConversationSystem },
     },
     {
       applyCacheControl: true,
-      entries: context.providerEntries,
+      entries,
       model: context.model,
-      prompt,
       tools: context.tools,
     },
-  ).request;
+  );
 }
 
 /** Memory Agent 的工具按 Main 的调度执行：concurrentSafe 的并行，其余按顺序。 */

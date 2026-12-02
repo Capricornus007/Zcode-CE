@@ -10,8 +10,9 @@ import { scanMemoryManifest } from "../../memory/recall/index.js";
 import type { AgentRuntimeInternal } from "../internal.js";
 import {
   captureProjectMemoryAgentContext,
-  createProjectMemoryAgentToolExecutor,
-  prepareProjectMemoryAgentRequest,
+  createProjectMemoryAgentToolRunner,
+  projectMemoryAgentEntries,
+  renderProjectMemoryAgentRequest,
   type ProjectMemoryAgentContext,
 } from "./project-memory-agent.js";
 import { resolveEnabledProjectMemoryRoot } from "./project-memory.js";
@@ -142,18 +143,14 @@ async function executeProjectMemoryExtraction(
         manifest,
         messageCount: input.messageCount,
       });
-      const request = prepareProjectMemoryAgentRequest(input.snapshot, prompt);
-      const executor = createProjectMemoryAgentToolExecutor(runtime, input.snapshot);
-
       await runMemoryAgentLoop({
         abortSignal: input.abortSignal,
         entries: projectMemoryAgentEntries(input.snapshot, prompt),
         executeToolCalls: createProjectMemoryAgentToolRunner(runtime, input.snapshot),
         maxTurns: EXTRACTION_MAX_TURNS,
         registry: runtime.registry,
-        renderRequest: (entries) => renderProjectMemoryAgentRequest(input.snapshot, entries),
+        renderRequest: (entries) => renderProjectMemoryAgentRequest(input.snapshot, entries).request,
         model: input.snapshot.model,
-        request,
         rootDir: input.snapshot.memoryRoot,
         workingDirectory: input.snapshot.workingDirectory,
         workspaceRoot: input.snapshot.workspaceRoot,

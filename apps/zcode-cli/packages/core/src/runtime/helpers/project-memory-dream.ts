@@ -159,7 +159,7 @@ async function executeProjectMemoryDream(
         },
         maxTurns: DREAM_MAX_TURNS,
         registry: runtime.registry,
-        renderRequest: (entries) => renderProjectMemoryAgentRequest(context, entries),
+        renderRequest: (entries) => renderProjectMemoryAgentRequest(context, entries).request,
         model: context.model,
         rootDir: context.memoryRoot,
         workingDirectory: context.workingDirectory,

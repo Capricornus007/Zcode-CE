@@ -8,7 +8,23 @@ import type {
   TraceContext,
   ToolCall,
   ToolExecutionResult,
+  ModelToolCall,
 } from "../deps.js";
+import { emitNestedModelUsageEvents } from "./turn-nested-model-usage.js";
+import {
+  modelContentForToolResult,
+  stringifyToolResultOutput,
+  isErrorForToolResult,
+} from "../helpers/tool-result.js";
+import { persistToolResultMediaAttachments } from "../helpers/tool-result-media-persistence.js";
+import { recordToolUsageFromResult } from "./turn-tool-usage.js";
+import { createRuntimeToolResultEntry } from "../../agent/message-history.js";
+import { commitTurnRequestEntries } from "./turn-output-token-continuation.js";
+import { isTurnCancellationError } from "../helpers/turn-errors.js";
+import {
+  createStreamRecoveryAnchorId,
+  emitStreamRecoveryAnchor,
+} from "../helpers/streaming-tool-ledger.js";
 import {
   emitStreamingToolLedgerUpdate,
   throwIfTurnAborted,
@@ -22,7 +38,7 @@ import {
   projectToolNameForNonEmptyBoundary,
 } from "./tool-part-persistence.js";
 import { persistToolModelStepFinish } from "./turn-step-finish.js";
-import { mcpToolPartMetadata } from "./tool-part-metadata.js";
+import { mcpToolPartMetadata, completedToolPartMetadata } from "./tool-part-metadata.js";
 import { drainInlineGuideForNextRequest } from "./turn-guide-drain.js";
 import { handleToolCallAnomalyWarnings } from "./turn-tool-warnings.js";
 import type { RegularTurnLoopState } from "./turn-loop-state.js";
@@ -210,7 +226,6 @@ export async function executeToolCallsForModelStep(
       traceContext: options.modelTraceContext,
       subagentModelOverride: state.subagentModelOverride,
       model: state.model,
-      toolSearch: options.toolSearch,
       onBatchStart: async (toolCallIds) => {
         // 已取消的 batch 仍由 executor 返回 cancelled results，但不能把从未进入
         // handler 的 tool parts 误标记为 running。
@@ -337,7 +352,6 @@ export async function executeToolCallsForModelStep(
             content: modelContentForToolResult(result),
             sessionId: this.sessionId,
             sessionStore: this.sessionStore,
-            signal: state.turnAbortSignal,
             toolCallId: result.toolCallId,
             toolName: result.toolName,
             traceContext: options.modelTraceContext,

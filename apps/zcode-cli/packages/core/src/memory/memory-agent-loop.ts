@@ -72,17 +72,11 @@ export async function runMemoryAgentLoop(input: {
   registry: Pick<ToolRegistry, "get">;
   maxTurns: number;
   model: Model;
-  /** 已准备的 provider 请求：消息、工具目录与 native 延迟加载标记必须成对使用。 */
-  request: {
-    messages: ModelInputMessage[];
-    tools: readonly ModelToolContract[];
-    toolSearchEnabled?: boolean;
-  };
   rootDir: string;
   workingDirectory: string;
   workspaceRoot: string;
 }): Promise<MemoryAgentLoopResult> {
-  const messages = input.request.messages.map(cloneModelMessage);
+  const entries = [...input.entries];
   let turns = 0;
 
   for (; turns < input.maxTurns; turns += 1) {
@@ -99,8 +93,8 @@ export async function runMemoryAgentLoop(input: {
       messages: mediaProjection.messages,
       options: auxiliaryModelOptions(input.model),
       // Memory agent 的 provider request 必须保留 Main 的真实工具目录；执行权限只在 tool-use 边界收窄。
-      tools: input.request.tools as ModelToolContract[],
-      toolSearchEnabled: input.request.toolSearchEnabled,
+      tools: rendered.tools,
+      toolSearchEnabled: rendered.toolSearchEnabled,
     };
     const response = await input.model.generateText(request);
     input.abortSignal?.throwIfAborted();
@@ -112,37 +106,29 @@ export async function runMemoryAgentLoop(input: {
       break;
     }
 
-    const toolMessages = await Promise.all(
-      toolCalls.map(async (toolCall): Promise<ModelInputMessage> => {
-        const decision = evaluateMemoryAgentToolPolicy({
-          rootDir: input.rootDir,
-          toolCall,
-          tools: input.request.tools,
-          workingDirectory: input.workingDirectory,
-          workspaceRoot: input.workspaceRoot,
-        });
-        if (!decision.allowed) {
-          return {
-            content: decision.reason,
-            isError: true,
-            role: "tool",
-            toolCallId: toolCall.id,
-            toolName: toolCall.name,
-          };
-        }
-
-        const result = await input.executeTool(
-          { id: toolCall.id, input: toolCall.input, name: toolCall.name },
-          { abortSignal: input.abortSignal },
-        );
-        return {
-          content: modelContentForToolResult(result),
-          isError: isErrorForToolResult(result),
-          role: "tool",
-          toolCallId: toolCall.id,
-          toolName: toolCall.name,
-        };
-      }),
+    const deniedReasons = new Map<string, string>();
+    const allowedCalls: ExecutableToolCall[] = [];
+    for (const toolCall of toolCalls) {
+      const decision = evaluateMemoryAgentToolPolicy({
+        rootDir: input.rootDir,
+        toolCall,
+        tools: rendered.tools,
+        workingDirectory: input.workingDirectory,
+        workspaceRoot: input.workspaceRoot,
+      });
+      if (decision.allowed) {
+        allowedCalls.push({ id: toolCall.id, input: toolCall.input, name: toolCall.name });
+      } else {
+        deniedReasons.set(toolCall.id, decision.reason);
+      }
+    }
+    const results =
+      allowedCalls.length > 0
+        ? await input.executeToolCalls(allowedCalls, { abortSignal: input.abortSignal })
+        : [];
+    const batch = toolBatchModelEntries(results, { registry: input.registry });
+    const executedById = new Map(
+      batch.toolResults.map((entry) => [entry.message.toolCallId, entry] as const),
     );
     // tool result 按 call 的声明顺序；被拒绝的 call 不进入调度，原位写拒绝结果。
     // 每个 tool_use 都要有 tool_result，否则下一次请求被 provider 拒绝；执行方没给结果时补错误结果。

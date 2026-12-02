@@ -330,7 +330,6 @@ async function addToolResultsFromParts(
         modelCallWrapper,
       );
     }
-  }
   return interruptedToolCount;
 }
 
@@ -532,7 +531,6 @@ function syntheticSystemReminderAttachmentFromTextPart(
             .replace(/^<system-reminder>\s*/, "")
             .replace(/\s*<\/system-reminder>$/, "")
         : part.text,
-    ),
     metadata,
   };
 }

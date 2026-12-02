@@ -246,12 +246,22 @@ export function createStreamingToolCoordinator(
           : [createRuntimeAssistantEntry("", toolCalls, undefined, options.model)],
       );
       state.turnMachine = new TurnMachineImpl(state.turnMachine.receiveModelResponse(""));
-      await executeToolCallsForModelStep.call(runtime, state, {
+await executeToolCallsForModelStep.call(runtime, state, {
         toolSearch: options.toolSearch,
         assistantCreatedAt,
-        { recoveredFromStreamFailure: true },
-        settlement,
-      );
+        assistantMessageId: options.assistantMessageId,
+        modelTraceContext: options.traceContext,
+        recoveredFromStreamFailure: true,
+        result: {
+          finishReason: "tool-calls",
+          providerMetadata: {},
+          text: "",
+          toolCalls: settlement.toolCalls,
+          usage: {},
+        },
+        streamedToolResults: settlement.streamedToolResults,
+        toolCalls: settlement.toolCalls,
+      });
       await emitStreamRecoveryRetryEvents(runtime, state, recoveryEventOptions, {
         ...recoveryAttempt,
         discardedReasoningBytes,

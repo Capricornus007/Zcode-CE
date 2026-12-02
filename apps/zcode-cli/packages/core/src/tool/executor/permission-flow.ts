@@ -457,23 +457,30 @@ export async function resolveToolPermission(
     };
   }
 
-  if (resolvedPermission.permissionUpdates?.length) {
-    try {
-      await persistProjectPermissionUpdates(
-        deps,
-        resolvedPermission.permissionUpdates,
-        traceContext,
-      );
-    } catch (error) {
-      return {
-        allowed: false,
-        result: createErrorResult(
-          toolCall,
-          createCoreError(CoreErrorType.ToolCancelled, "Tool execution cancelled", {
-            recoverable: true,
-          }),
-        ),
-      };
+  let firstInput = true;
+  let hooksAvailable = true;
+  // 根因：递归重入会重跑 Hook，并把问答答案当新操作；显式转换仅重判新输入。
+  while (true) {
+    if (resolvedPermission.permissionUpdates?.length) {
+      try {
+        await persistProjectPermissionUpdates(
+          deps,
+          resolvedPermission.permissionUpdates,
+          traceContext,
+        );
+      } catch (error) {
+        return {
+          allowed: false,
+          result: createErrorResult(
+            toolCall,
+            createCoreError(CoreErrorType.ToolCancelled, "Tool execution cancelled", {
+              recoverable: true,
+            }),
+          ),
+        };
+      }
+    }
+
     const { decision: staticDecision, rulePolicy } = checkStaticToolPermission(deps, {
       context,
       entry,

@@ -135,9 +135,11 @@ export function commitAssistantToTurnRequest(
     return entries.length > 0;
   }
   const reasoning = result.reasoning?.filter(hasAssistantReasoningContent);
-  const hasFinalRoundContent =
+  // 前序轮次与最后一轮同属一条持久化 assistant，provider usage 合计不能挂 tokens。
+  const hasAssistantContent =
     state.modelResponse.length > 0 || (reasoning?.length ?? 0) > 0 || (toolCalls?.length ?? 0) > 0;
-  if (!hasAssistantContent) return false;
+  const hasProviderRounds = hasProviderToolRoundContent(result.providerToolRounds);
+  if (!hasAssistantContent && !hasProviderRounds) return false;
   commitTurnRequestEntries(runtime, state.turnRequestState, [
     createRuntimeAssistantEntry(
       state.modelResponse,
@@ -146,7 +148,7 @@ export function commitAssistantToTurnRequest(
       modelRef,
       toTokenUsageInfo(result.usage),
     ),
-  );
+  ]);
   return true;
 }
 

@@ -189,6 +189,38 @@ async function executeToolCallImpl(
     return result;
   }
 
+  // 宿主资源在审批之前固定归属：拿到 lifetime 就把本轮调用绑到该资源的 abort signal 上，
+  // 所有返回路径都在 finally 里 release（撤销信号进入现有取消链）。
+  let lifetime: ToolExecutionLifetime | undefined;
+  try {
+    lifetime = entry.retainExecution?.(canonicalToolCall.id);
+  } catch (error) {
+    const result = createErrorResult(
+      canonicalToolCall,
+      createCoreError(
+        CoreErrorType.ToolCancelled,
+        error instanceof Error ? error.message : "Tool instance is unavailable",
+      ),
+    );
+    await emitToolCallError(
+      deps,
+      canonicalToolCall.id,
+      traceContext,
+      turnId,
+      result.error,
+      undefined,
+      pluginId,
+    );
+    return result;
+  }
+  if (lifetime)
+    options = {
+      ...options,
+      signal: options?.signal
+        ? AbortSignal.any([options.signal, lifetime.signal])
+        : lifetime.signal,
+    };
+
   const mode = deps.getMode();
 
   if (options?.signal?.aborted) {
@@ -636,37 +668,6 @@ async function executeToolCallImpl(
     );
     return result;
   }
-  // 宿主资源在准入前固定归属：拿到 lifetime 就把本轮调用绑到该资源的 abort signal 上，
-  // 所有返回路径都在 finally 里 release（撤销信号进入现有取消链）。
-  let lifetime: ToolExecutionLifetime | undefined;
-  try {
-    lifetime = entry.retainExecution?.(canonicalToolCall.id);
-  } catch (error) {
-    const result = createErrorResult(
-      canonicalToolCall,
-      createCoreError(
-        CoreErrorType.ToolCancelled,
-        error instanceof Error ? error.message : "Tool instance is unavailable",
-      ),
-    );
-    await emitToolCallError(
-      deps,
-      canonicalToolCall.id,
-      traceContext,
-      turnId,
-      result.error,
-      undefined,
-      pluginId,
-    );
-    return result;
-  }
-  if (lifetime)
-    options = {
-      ...options,
-      signal: options?.signal
-        ? AbortSignal.any([options.signal, lifetime.signal])
-        : lifetime.signal,
-    };
   try {
     const mode = deps.getMode();
 

@@ -304,13 +304,6 @@ async function executeDuringStream(
   },
 ): Promise<StreamedToolExecutionResult | undefined> {
   throwIfTurnAborted(state.turnAbortSignal);
-  const toolCall = options.toolCall;
-  requireRuntimeToolCallName(toolCall, {
-    logger: runtime.logger,
-    model: options.model,
-    source: "streamingToolCoordinator.executeDuringStream",
-    traceContext: options.traceContext,
-  });
   const toolCall: ToolCall = {
     id: options.toolCall.id as ToolCallId,
     input: options.toolCall.input,

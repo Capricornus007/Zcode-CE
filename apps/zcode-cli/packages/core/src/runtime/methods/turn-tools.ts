@@ -39,7 +39,6 @@ export async function executeToolCallsForModelStep(
   this: AgentRuntimeInternal,
   state: RegularTurnLoopState,
   options: {
-    toolSearch?: ToolSearchExecutionContext;
     assistantCreatedAt: number;
     assistantMessageId: MessageId;
     modelTraceContext: TraceContext;

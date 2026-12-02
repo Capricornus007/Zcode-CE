@@ -30,7 +30,6 @@ import type {
   SubagentPort,
   SubagentRunOptions,
   ToolArtifactStorePort,
-  ToolSearchExecutionContext,
   TraceContext,
   TurnId,
   WorkflowEscalatePort,

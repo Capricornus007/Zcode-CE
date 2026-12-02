@@ -3,7 +3,6 @@ import { getTurnTools } from "./turn-tool-visibility.js";
 import { isOffPeakUserTakeover, refreshOffPeakTurnAfterTakeover } from "../off-peak/turn.js";
 
 import { beginLocalTurnPreparation } from "@zcode/contracts";
-import type { ToolSearchExecutionContext } from "@zcode/contracts";
 import type { ToolCall } from "../../agent/turn-state.js";
 import { resolveDeferredToolCall } from "../../tool/deferred-call.js";
 import {
@@ -39,7 +38,6 @@ import {
   projectExecutionErrorPayload,
   finalizeSuspiciousEmptyModelResult,
   isContextExceededFinishReason,
-  isContentFilteredEmptyModelResult,
   isSuspiciousEmptyModelResult,
   readRawFinishReason,
   throwIfTurnAborted,

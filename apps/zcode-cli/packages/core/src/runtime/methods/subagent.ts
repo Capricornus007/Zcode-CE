@@ -278,13 +278,6 @@ export function createDefaultSubagentPort(
             parentSessionId: this.sessionId,
             tabOwner: "parent",
           }) ?? this.browserControlPort;
-        const mirroredToolNameByChildToolCallId = new Map<string, string>();
-        let sessionReadyNotified = false;
-        const notifySessionReady = async () => {
-          if (sessionReadyNotified) return;
-          await request.onSessionReady?.();
-          sessionReadyNotified = true;
-        };
         this.logger?.debug("Starting subagent child runtime", {
           parentSessionId: this.sessionId,
           childSessionId: request.sessionId,

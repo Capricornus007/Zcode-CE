@@ -1,4 +1,7 @@
 import type { RuntimeInputPresentation, ToolSearchExecutionContext } from "@zcode/contracts";
+import type { RequestVerificationReason } from "@zcode/shared";
+import type { GetAgentDefinitions, LoadAgentDefinitions } from "../subagent/definitions.js";
+import type { TurnExecutionModelFallbackReason } from "@zcode/contracts";
 /* eslint-disable max-lines -- Runtime 类型集中承载 core/runtime 对外结构，拆分需要单独迁移。 */
 import { PermissionService, ToolScheduler } from "./deps.js";
 import type {
@@ -271,11 +274,6 @@ export interface AgentRuntimeConfig {
   agentName?: string; // Default: "zcode-agent"
   workingDirectory?: string; // Required for context builder
   /** 本次运行的附加目录，仅用于环境 prompt 展示，不参与配置发现或持久化。 */
-  additionalDirectories?: readonly string[];
-  /**
-   * 本次运行的附加目录（X16）：仅投影到环境 prompt，供模型知道本次工作范围。
-   * 不参与文件/命令权限边界，也不改写 workingDirectory 与 workspace 身份。
-   */
   additionalDirectories?: readonly string[];
   /**
    * 调用方传入的实际工作区路径表示，用于 session 持久化与本地身份恢复。
@@ -909,8 +907,6 @@ export interface RunModelTextRequestOptions {
   onModelNetworkStatus?: (event: ModelNetworkStatusEvent) => void;
   streamRecovery?: ModelStreamRecoveryStatus;
   tools: ModelToolContract[];
-  /** native 模式的 provider 侧延迟加载标记；local/off 不设置（不发 beta/defer_loading）。 */
-  toolSearchEnabled?: boolean;
   traceContext: TraceContext;
 }
 

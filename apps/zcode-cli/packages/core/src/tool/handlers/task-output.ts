@@ -94,7 +94,6 @@ export const taskOutputToolEntry: ToolEntry = {
     shouldDefer: true,
     searchHint: "read output/logs from a background task",
     name: TASK_OUTPUT_TOOL_NAME,
-    searchHint: "read output/logs from a background task",
     description: TASK_OUTPUT_PROVIDER_DESCRIPTION,
     readOnly: true,
     destructive: false,

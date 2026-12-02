@@ -226,7 +226,6 @@ export const cronCreateToolEntry: ToolEntry = {
     shouldDefer: true,
     searchHint: "schedule a recurring or one-shot prompt",
     name: "CronCreate",
-    searchHint: "schedule a recurring or one-shot prompt",
     // 二阶调度要求应在工具 contract 中直接约束模型；自然语言不能靠关键词或正则可靠判定，
     // automation 执行轮的 mutation tool denylist 才是阻止递归修改任务定义的权限边界。
     description:
@@ -295,7 +294,6 @@ export const cronListToolEntry: ToolEntry = {
     shouldDefer: true,
     searchHint: "list active cron jobs",
     name: "CronList",
-    searchHint: "list active cron jobs",
     description: "List scheduled automations in the current workspace.",
     readOnly: true,
     destructive: false,
@@ -395,7 +393,6 @@ export const cronDeleteToolEntry: ToolEntry = {
     shouldDefer: true,
     searchHint: "cancel a scheduled cron job",
     name: "CronDelete",
-    searchHint: "cancel a scheduled cron job",
     description: "Delete a scheduled automation from the current workspace by automation id.",
     readOnly: false,
     destructive: true,

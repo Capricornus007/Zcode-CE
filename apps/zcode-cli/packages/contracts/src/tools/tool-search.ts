@@ -10,6 +10,22 @@ import type { JsonSchema } from "../model/index.js";
 export const TOOL_SEARCH_NAME = "ToolSearch";
 
 /**
+ * local 模式的入口名。same-model 面向的 native 入口名与客户端搜索入口名不同，
+ * 历史投影按它把旧记录改写成当前模式的名字（见 core/tool/search/history.ts）。
+ */
+export const LOCAL_TOOL_SEARCH_NAME = "LocalToolSearch";
+
+/** 请求模式的入口名；auto 解析后调用。 */
+export function toolSearchNameForMode(mode: ResolvedToolSearchMode): string {
+  return mode === "local" ? LOCAL_TOOL_SEARCH_NAME : TOOL_SEARCH_NAME;
+}
+
+/** 当前历史记录是不是某个模式的 ToolSearch 调用（native 与 local 入口同义）。 */
+export function isToolSearchName(name: string | undefined): boolean {
+  return name === TOOL_SEARCH_NAME || name === LOCAL_TOOL_SEARCH_NAME;
+}
+
+/**
  * 用户可请求的四种形态；解析后的形态（ResolvedToolSearchMode）不含 auto。
  * - off：完全关闭，行为与没有本功能一致；
  * - native：provider 侧延迟加载（当前只有 Anthropic Messages 协议声明支持）；

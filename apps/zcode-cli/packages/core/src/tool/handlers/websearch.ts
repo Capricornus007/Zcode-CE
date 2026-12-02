@@ -115,7 +115,6 @@ export const webSearchToolEntry: ToolEntry = {
     shouldDefer: true,
     searchHint: "search the web for current information",
     name: WEBSEARCH_TOOL_NAME,
-    searchHint: "search the web for current information",
     description: WEBSEARCH_PROVIDER_DESCRIPTION,
     readOnly: true,
     destructive: false,

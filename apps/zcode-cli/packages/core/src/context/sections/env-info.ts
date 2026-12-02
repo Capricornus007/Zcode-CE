@@ -28,6 +28,123 @@ const RECENT_COMMITS_LABEL = "Recent commits";
 const CLEAN_GIT_STATUS = "(clean)";
 const DIRTY_GIT_STATUS = "(dirty)";
 const UNKNOWN_GIT_STATUS = "(unknown)";
+const YES_LABEL = "yes";
+const NO_LABEL = "no";
+const ADDITIONAL_DIRECTORIES_ADDED_LABEL = "Additional working directories added";
+const ADDITIONAL_DIRECTORIES_REMOVED_LABEL = "Additional working directories removed";
+
+/**
+ * 环境公告的一次快照。与 EnvInfo 的区别：平台/系统版本在这里是已解析的事实，
+ * 目录集合是本轮实际工作的范围；冷恢复用它比对「上次宣告了什么」。
+ */
+export type EnvironmentSnapshot = Pick<EnvInfo, "cwd" | "platform" | "shell" | "osVersion"> & {
+  isGitRepository: boolean;
+  /** 本次运行的附加目录（运行配置，不来自 Context Source）。 */
+  additionalWorkingDirectories: readonly string[];
+};
+
+export interface EnvironmentAnnouncement {
+  snapshot: EnvironmentSnapshot;
+  full: boolean;
+}
+
+/** 专用 agent 正文与环境上下文分开组装，避免走 custom system 分支时漏掉环境或复制另一套文案。 */
+export function buildEnvironmentSections(
+  envInfo: EnvInfo,
+  model?: Model,
+  additionalDirectories: readonly string[] = [],
+): ContextSection[] {
+  const sections = [buildEnvInfoSection(envInfo, model, additionalDirectories)];
+  const modelSection = buildModelSection(model);
+  if (modelSection) sections.push(modelSection);
+  return sections;
+}
+
+export function environmentSnapshot(
+  info: EnvInfo,
+  additionalDirectories: readonly string[] = [],
+): EnvironmentSnapshot {
+  return {
+    cwd: info.cwd,
+    platform: info.platform,
+    shell: info.shell,
+    osVersion: info.osVersion,
+    isGitRepository: isEnvInfoGitRepository(info),
+    additionalWorkingDirectories: [...additionalDirectories],
+  };
+}
+
+export function parseEnvironmentAnnouncement(value: unknown): EnvironmentAnnouncement | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { full, snapshot } = value as Record<string, unknown>;
+  if (typeof full !== "boolean" || typeof snapshot !== "object" || snapshot === null) return undefined;
+  const { cwd, platform, shell, osVersion, isGitRepository, additionalWorkingDirectories } =
+    snapshot as Record<string, unknown>;
+  if (
+    typeof cwd !== "string" ||
+    typeof platform !== "string" ||
+    typeof shell !== "string" ||
+    typeof osVersion !== "string" ||
+    typeof isGitRepository !== "boolean"
+  )
+    return undefined;
+  if (
+    !Array.isArray(additionalWorkingDirectories) ||
+    !additionalWorkingDirectories.every((path) => typeof path === "string")
+  )
+    return undefined;
+  return {
+    full,
+    snapshot: {
+      cwd,
+      platform,
+      shell,
+      osVersion,
+      isGitRepository,
+      additionalWorkingDirectories: [...additionalWorkingDirectories],
+    },
+  };
+}
+
+/**
+ * 环境变化只宣告变化量。平台/shell/系统版本变化或历史上还没有完整块时整块重发；
+ * 只有目录增减时走「Environment update」增量行。没有任何差异返回 null（不写空附件）。
+ */
+export function buildEnvironmentAnnouncement(
+  next: EnvironmentSnapshot,
+  previous: EnvironmentSnapshot | undefined,
+  hasFullBlock: boolean,
+): { content: string; environment: EnvironmentAnnouncement } | null {
+  const full =
+    !previous ||
+    !hasFullBlock ||
+    previous.platform !== next.platform ||
+    previous.shell !== next.shell ||
+    previous.osVersion !== next.osVersion;
+  if (full) return { content: buildEnvInfoContent(next), environment: { full, snapshot: next } };
+  const lines = [ENVIRONMENT_UPDATE_HEADING];
+  if (previous.cwd !== next.cwd) {
+    lines.push(` - ${WORKING_DIRECTORY_LABEL}: ${next.cwd} (was ${previous.cwd})`);
+  }
+  if (previous.isGitRepository !== next.isGitRepository) {
+    lines.push(
+      ` - ${IS_GIT_REPOSITORY_LABEL}: ${next.isGitRepository} (was ${previous.isGitRepository})`,
+    );
+  }
+  const before = new Set(previous.additionalWorkingDirectories);
+  const after = new Set(next.additionalWorkingDirectories);
+  const added = next.additionalWorkingDirectories.filter((path) => !before.has(path));
+  const removed = previous.additionalWorkingDirectories.filter((path) => !after.has(path));
+  if (added.length > 0) {
+    lines.push(` - ${ADDITIONAL_DIRECTORIES_ADDED_LABEL}:`, ...pathLines(added));
+  }
+  if (removed.length > 0) {
+    lines.push(` - ${ADDITIONAL_DIRECTORIES_REMOVED_LABEL}:`, ...pathLines(removed));
+  }
+  return lines.length === 1
+    ? null
+    : { content: lines.join("\n"), environment: { full, snapshot: next } };
+}
 
 export function buildEnvInfoSection(
   envInfo: EnvInfo,
@@ -73,11 +190,14 @@ export function buildGitSystemContextSection(envInfo: EnvInfo): ContextSection |
 }
 
 function buildEnvInfoContent(
-  info: EnvInfo,
+  info: EnvInfo | EnvironmentSnapshot,
   model: Model | undefined,
   additionalDirectories: readonly string[],
 ): string {
-  const hasGitRepository = isEnvInfoGitRepository(info);
+  const hasGitRepository =
+    "isGitRepository" in info && typeof info.isGitRepository === "boolean"
+      ? info.isGitRepository
+      : isEnvInfoGitRepository(info as EnvInfo);
   const lines: string[] = [
     ENVIRONMENT_HEADING,
     "You have been invoked in the following environment:",

@@ -12,6 +12,26 @@ import type { McpToolDescriptor, PluginReferenceCatalog } from "@zcode/contracts
 const MCP_SESSION_OAUTH_AUTHORIZATION_TIMEOUT_MS = 15_000;
 
 /**
+ * 回合开始前刷新工作区 MCP 准入。合并 origin/sync/v3162-pr5 时这个薄封装与调用一起进了
+ * steering.ts / turn.ts，但定义落在 mcp.ts 之外的同步提交里而被去重丢掉；按端口契约恢复它，
+ * 否则新输入不会触发准入重算与投影更新。失败只告警：准入判定仍由 MCP gate 独立检查。
+ */
+export async function refreshWorkspaceTrustAdmission(
+  runtime: AgentRuntimeInternal,
+  traceContext: TraceContext,
+): Promise<void> {
+  try {
+    await runtime.mcpPort?.refreshWorkspaceTrustAdmission?.();
+  } catch (error) {
+    runtime.logger?.warn("MCP trust admission publication failed", {
+      ...traceContextToLogContext(traceContext),
+      event: "mcp.trust.admission.failed",
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+/**
  * 只有同时携带 resolver 注入的官方 plugin id 和本进程私有 authority 的 server 才能共享
  * Computer Use 项目授权。server 名、tool 名和 manifest env 都可被第三方仿造，不能单独作为信任依据。
  */

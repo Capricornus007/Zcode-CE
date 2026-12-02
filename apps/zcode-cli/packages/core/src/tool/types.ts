@@ -1,6 +1,3 @@
-import type { ToolSearchExecutionContext, ModelCallWrapper } from "@zcode/contracts";
-import type { DangerousCommandPolicy } from "@zcode/shared";
-import type { McpToolUiDescriptor } from "@zcode/shared/mcp-apps";
 // ============================================================
 // Tool Types - Core tool types for registry and executor
 // ============================================================
@@ -12,33 +9,17 @@ import type {
   CoordinatorResponsePort,
   DynamicWorkflowRunPort,
   DynamicWorkflowSnippetPort,
-  ModelCallWrapper,
-  ModelCatalogPort,
-  RiskLevel,
-  SessionId,
-  SessionEvent,
-  SessionModePort,
-  SessionStorePort,
-  SkillPort,
-  SkillTelemetryMetadata,
-  SubagentRunOptions,
-  SubagentPort,
-  ToolArtifactStorePort,
-  ToolSearchExecutionContext,
-  TraceContext,
-  TraceId,
-  TurnId,
-  WorkflowPort,
-  WorkflowEscalatePort,
-  WorkflowSubmitPort,
-} from "@zcode/contracts";
-// Modified by ZCode:F5 mcp-ui 消费侧类型（契约定义在 @zcode/shared/mcp-apps）。
-import type { McpToolUiDescriptor } from "@zcode/shared/mcp-apps";
-import type {
+  EmbeddedSearchBackend,
+  ExecutionPort,
+  ExecutionShellSelection,
+  FileSystemPort,
+  HttpClientPort,
+  ImageProcessorPort,
   JsonSchema,
   KbSearchInput,
   KbSearchOutput,
   Model,
+  ModelCallWrapper,
   ModelCatalogPort,
   ModelContentProtection,
   ModelMessageContent,
@@ -67,6 +48,7 @@ import type {
   ToolExecutionMode,
   ToolExecutionSpanWriter,
   ToolExecutionTelemetry,
+  ToolSearchExecutionContext,
   ToolResultBudgetStrategy,
   ToolResultDisplayPayload,
   ToolTimeoutPolicy,
@@ -77,8 +59,11 @@ import type {
   WorkflowPort,
   WorkflowSubmitPort,
 } from "@zcode/contracts";
+// Modified by ZCode:F5 mcp-ui 消费侧类型（契约定义在 @zcode/shared/mcp-apps）。
+import type { McpToolUiDescriptor } from "@zcode/shared/mcp-apps";
 import type { RuntimeTaskRegistry } from "../runtime-task/registry.js";
 import type { SystemReminderSource } from "../system-reminder/source.js";
+import type { DangerousCommandPolicy } from "@zcode/shared";
 import type {
   PersistedReadFileStateMetadata,
   PersistedReadFileStateTool,
@@ -164,6 +149,15 @@ export interface BackgroundTaskControlPort {
   ): Promise<BackgroundTaskControlStopResult>;
 }
 
+/**
+ * 工具入口 retainExecution 的返回值：宿主资源在本轮调用期间的租约。
+ * signal 与宿主资源的生命周期绑定（用户撤销/资源销毁），release 必须由每条返回路径调用。
+ */
+export interface ToolExecutionLifetime {
+  signal: AbortSignal;
+  release(): void;
+}
+
 export interface ToolSearchMatch {
   name: string;
   description: string;
@@ -215,8 +209,6 @@ export interface ToolExecutionContext {
   parentSpanId?: string;
   abortSignal: AbortSignal;
   backgroundTaskControlPort?: BackgroundTaskControlPort;
-  /** 上游 3.16.1 ToolSearch 执行上下文（native/local 模式与 announcement 持久化用）。 */
-  toolSearch?: ToolSearchExecutionContext;
   /** 延迟工具发现端口（ToolSearch）；runtime 装配，缺席时 handler 诚实失败。 */
   toolSearchControlPort?: ToolSearchControlPort;
   /** 知识卡检索端口（KbSearch）；runtime 装配，缺席时 handler 诚实失败。 */
@@ -378,7 +370,7 @@ export type ToolHandler<TInput = unknown, TOutput = unknown> = (
 
 export interface ToolEntry extends ToolContractDeclaration {
   /** 宿主资源在审批之前固定归属；所有返回路径均释放，撤销信号进入现有取消链。 */
-  retainExecution?: (callId: string) => { signal: AbortSignal; release(): void };
+  retainExecution?: (callId: string) => ToolExecutionLifetime;
   aliases?: readonly string[];
   /**
    * Host-issued atomicity policy for model content. Only an authority-verified

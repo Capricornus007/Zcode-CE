@@ -104,7 +104,6 @@ export const taskStopToolEntry: ToolEntry = {
     shouldDefer: true,
     searchHint: "kill a running background task",
     name: TASK_STOP_TOOL_NAME,
-    searchHint: "kill a running background task",
     description: TASK_STOP_PROVIDER_DESCRIPTION,
     readOnly: false,
     destructive: false,

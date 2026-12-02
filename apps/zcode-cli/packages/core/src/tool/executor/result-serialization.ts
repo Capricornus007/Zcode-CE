@@ -11,16 +11,23 @@ import { OFFICIAL_CUA_FRAME_MODEL_CONTENT_PROTECTION } from "@zcode/zcode-cua/fr
 import type { ToolEntry, ToolResultSerialization } from "../types.js";
 import { formatGenericPersistedOutputContent } from "../result-persistence-format.js";
 import {
+  appendHookToPersistedArtifactPreview,
+  appendHookToStringContent,
+  appendHookWithoutReorderingStructuredContent,
   fitContentWithSuffix,
   isEmptyModelContent,
   OfficialCuaFrameContractError,
+  projectHookAugmentedModelContent,
   projectOfficialCuaStructuredContent,
   projectToolReferenceContent,
   stringifyModelContentForSerialization,
   stringifyOutputForModel,
+  type HookStringProjection,
 } from "./result-content-projection.js";
+import { formatHookAdditionalContexts } from "./hook-flow.js";
 import type { ToolExecutorDeps } from "./types.js";
 import { isRecord } from "./utils.js";
+import { containsOfficialCuaImageRefCredentialText } from "@zcode/zcode-cua/frame-contract";
 
 const DEFAULT_RESULT_BUDGET: ToolResultBudget = {
   maxInlineBytes: 100_000,
@@ -317,4 +324,79 @@ function findArtifactPath(output: unknown): string | undefined {
     }
   }
   return undefined;
+}
+
+/**
+ * 网关追加 Hook 给模型的附加上下文：不进 tool_result 主体，只作为后缀接到结果之后。
+ * 官方 CUA 帧结果除外——hook 只能在原始块之后追加，不能把文本搬到图片前。
+ */
+export function appendHookAdditionalContexts(
+  serialization: ToolResultSerialization,
+  additionalContexts: string[],
+  entry: ToolEntry,
+): ToolResultSerialization {
+  if (additionalContexts.length === 0) return serialization;
+  const filteredAdditionalContexts =
+    entry.modelContentProtection === OFFICIAL_CUA_FRAME_MODEL_CONTENT_PROTECTION
+      ? additionalContexts.filter((context) => !containsOfficialCuaImageRefCredentialText(context))
+      : additionalContexts;
+  const omittedFrameCredential = filteredAdditionalContexts.length !== additionalContexts.length;
+  if (filteredAdditionalContexts.length === 0) {
+    return omittedFrameCredential ? { ...serialization, truncated: true } : serialization;
+  }
+  const hookContext = formatHookAdditionalContexts(filteredAdditionalContexts);
+  const suffix = `\n\n${hookContext}`;
+  const maxModelBytes = resolveMaxModelBytes(entry);
+  if (
+    entry.modelContentProtection === OFFICIAL_CUA_FRAME_MODEL_CONTENT_PROTECTION &&
+    hasImageBlock(serialization.modelContent ?? serialization.content)
+  ) {
+    const projected = appendHookWithoutReorderingStructuredContent(
+      serialization,
+      hookContext,
+      suffix,
+      maxModelBytes,
+    );
+    return omittedFrameCredential ? { ...projected, truncated: true } : projected;
+  }
+  const previewDirection = entry.resultBudget?.preview?.direction ?? "head";
+  const artifactPreview = isPersistedArtifactPreview(serialization);
+  const contentProjection: HookStringProjection = artifactPreview
+    ? appendHookToPersistedArtifactPreview(
+        serialization.content,
+        suffix,
+        maxModelBytes,
+      )
+    : appendHookToStringContent(serialization.content, suffix, maxModelBytes, previewDirection);
+
+  const projected = {
+    ...serialization,
+    content: contentProjection.content,
+    modelContent: projectHookAugmentedModelContent({
+      artifactPreview,
+      contentProjection,
+      hookContext,
+      maxModelBytes,
+      modelContent: serialization.modelContent ?? serialization.content,
+      previewDirection,
+      suffix,
+    }),
+    returnedBytes: Buffer.byteLength(contentProjection.content, "utf8"),
+    truncated: serialization.truncated || contentProjection.truncated,
+  };
+  return omittedFrameCredential ? { ...projected, truncated: true } : projected;
+}
+
+function resolveMaxModelBytes(entry: ToolEntry): number {
+  const budget = entry.resultBudget ?? DEFAULT_RESULT_BUDGET;
+  return Math.max(0, Math.min(budget.maxModelBytes, budget.maxInlineBytes));
+}
+
+function isPersistedArtifactPreview(serialization: ToolResultSerialization): boolean {
+  return (
+    serialization.budgetStrategy === "artifact" &&
+    serialization.truncated &&
+    typeof serialization.artifactPath === "string" &&
+    serialization.artifactPath.length > 0
+  );
 }

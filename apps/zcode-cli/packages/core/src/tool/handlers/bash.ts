@@ -75,9 +75,7 @@ import {
   isRuntimeReadOnlyBashCommand,
   type BashPermissionMatcher,
 } from "./bash-semantics.js";
-import { isBashAutoBackgroundEligible } from "./bash-background-policy.js";
-import { supportsBashBackgroundLifecycle } from "./bash-background-lifecycle.js";
-import { resolveBashPermissionRulePolicy } from "./bash-command-permission-policy.js";
+import { resolveToolWorkingDirectory } from "../path-policy.js";
 import {
   DEFAULT_BASH_TIMEOUT_POLICY,
   resolveBashTimeoutMs,

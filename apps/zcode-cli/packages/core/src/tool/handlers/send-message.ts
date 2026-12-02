@@ -80,7 +80,6 @@ export const sendMessageToolEntry: ToolEntry = {
     shouldDefer: true,
     searchHint: "send messages to agent teammates",
     name: SEND_MESSAGE_TOOL_NAME,
-    searchHint: "send messages to agent teammates",
     description: SEND_MESSAGE_PROVIDER_DESCRIPTION,
     readOnly: false,
     destructive: false,

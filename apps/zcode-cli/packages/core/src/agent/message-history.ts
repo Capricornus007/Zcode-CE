@@ -7,6 +7,7 @@
 import {
   type RuntimeInputPresentation,
   type ModelCallWrapper,
+  type FilePart,
   isBlockIndex,
   modelMessageContentToText,
   type ModelCacheControl,
@@ -16,9 +17,9 @@ import {
   type ModelToolCall,
   type ModelReasoningContentBlock,
   type ModelTextContentBlock,
-  type ModelToolCall,
   type TokenUsageInfo,
 } from "@zcode/contracts";
+import { genUiModelContextSchema, type GenUiModelContext } from "@zcode/shared/gen-ui";
 import {
   buildPromptAttachmentReminderBodies,
   type PromptAttachmentReminderInput,
@@ -49,16 +50,6 @@ export function toModelToolCall(call: ToolCallInput): ModelToolCall {
     name: call.modelCallWrapper,
     input: { name: call.name, input: call.input },
     ...(call.blockIndex !== undefined ? { blockIndex: call.blockIndex } : {}),
-  };
-}
-
-// 仅模型协议出口和原始调用诊断使用；内部消费者始终读取目标 name/input。
-export function toModelToolCall(call: ToolCallInput): ModelToolCall {
-  if (!call.modelCallWrapper) return call;
-  return {
-    id: call.id,
-    name: call.modelCallWrapper,
-    input: { name: call.name, input: call.input },
   };
 }
 

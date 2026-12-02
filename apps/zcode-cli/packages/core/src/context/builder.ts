@@ -369,6 +369,40 @@ export function buildSkillsMetaUserBody(sections: ContextSection[]): string | nu
   return content;
 }
 
+/**
+ * 供 subagent 复用的 meta_user 附件组装（skills_listing → context_prefix）。
+ * 与 ContextBuilder.assembleMetaUserAttachments 同一套规则，产物形状一致，避免第二套实现。
+ */
+export function buildMetaUserAttachments(sections: ContextSection[]): ContextMetaUserAttachment[] {
+  const attachments: ContextMetaUserAttachment[] = [];
+
+  const skillsContent = buildSkillsMetaUserBody(
+    sections.filter(
+      (section) => section.injectionTarget === "meta_user" && section.source === "skills",
+    ),
+  );
+  if (skillsContent) {
+    attachments.push({
+      source: "skills_listing",
+      content: skillsContent,
+    });
+  }
+
+  const contextContent = buildContextMetaUserBody(
+    sections.filter(
+      (section) => section.injectionTarget === "meta_user" && section.source !== "skills",
+    ),
+  );
+  if (contextContent) {
+    attachments.push({
+      source: "context_prefix",
+      content: contextContent,
+    });
+  }
+
+  return attachments;
+}
+
 function buildSectionContent(sections: ContextSection[]): string {
   return sections.map((section) => section.content).join("\n\n");
 }

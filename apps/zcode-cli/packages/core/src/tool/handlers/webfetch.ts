@@ -201,7 +201,6 @@ export const webFetchToolEntry: ToolEntry = {
     shouldDefer: true,
     searchHint: "fetch and extract content from a URL",
     name: WEBFETCH_TOOL_NAME,
-    searchHint: "fetch and extract content from a URL",
     description: WEBFETCH_DESCRIPTION,
     readOnly: true,
     destructive: false,

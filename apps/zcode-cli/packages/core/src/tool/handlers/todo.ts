@@ -135,7 +135,6 @@ export const todoWriteToolEntry: ToolEntry = {
     shouldDefer: true,
     searchHint: "manage the session task checklist",
     name: "TodoWrite",
-    searchHint: "manage the session task checklist",
     description: `Create and update a task list for the current session. The list is rendered to the user as your working plan.
 
 - Each todo has \`content\`, \`status\` ("pending" | "in_progress" | "completed"), and \`priority\` ("high" | "medium" | "low").

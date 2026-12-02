@@ -1,10 +1,32 @@
 // Modified by ZCode: 自上游 zai-org/ZCode v3.18.2 (fec97590, Apache-2.0) 并入 prompt 快照（system 字节稳定）。
+import { formatLocalIsoDate } from "@zcode/contracts";
 import { countContextPrefixMessages } from "../deps.js";
-import type { Model, OutputStylePromptConfig } from "../deps.js";
+import type { Model, OutputStylePromptConfig, TraceContext } from "../deps.js";
 import type { RuntimeMessageEntry } from "../../agent/message-history.js";
+import {
+  systemReminderAttachmentEntry,
+  type RuntimeAttachmentEntry,
+} from "../../agent/message-history.js";
+import {
+  buildEnvironmentAnnouncement,
+  buildGitSystemContextSection,
+  buildModelSection,
+  environmentSnapshot,
+  isEnvInfoGitRepository,
+  type EnvironmentSnapshot,
+} from "../../context/sections/env-info.js";
+import { buildCurrentDateSection } from "../../context/sections/current-date.js";
+import {
+  buildDateChangeReminderBody,
+  buildOutputStyleInstructionsBody,
+  OUTPUT_STYLE_RESET_REMINDER,
+} from "../helpers/runtime-reminders.js";
 import type { AgentRuntimeInternal } from "../internal.js";
 import { promptSnapshotFor } from "../helpers/prompt-snapshot.js";
 import { buildContextHistoryEntries } from "./context-history-entries.js";
+import { querySourceForTask } from "./turn-model-step-usage.js";
+import { commitTurnRequestEntries } from "./turn-output-token-continuation.js";
+import type { TurnRequestState } from "./turn-loop-state.js";
 import { throwIfTurnAborted } from "../helpers/turn-errors.js";
 import { buildProjectionAnchor } from "./projection-anchor.js";
 import { persistRuntimeReminderMessage } from "./runtime-reminder-persistence.js";

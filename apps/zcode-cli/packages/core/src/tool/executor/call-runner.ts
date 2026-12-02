@@ -1,5 +1,4 @@
 import { toolSearchNameForMode } from "@zcode/contracts";
-import { resolveDeferredToolCall } from "../deferred-call.js";
 import {
   type AgentTelemetryErrorCategory,
   CoreErrorType,
@@ -25,7 +24,7 @@ import { resolveDeferredToolCall } from "../deferred-call.js";
 import { hasOfficialCuaFrameAuthority } from "../../mcp/image-normalization.js";
 import type { SkillTelemetryMetadata } from "@zcode/contracts";
 import type { ToolExecutionContext, ToolExecutionResult } from "../types.js";
-import type { ToolEntry } from "../types.js";
+import type { ToolEntry, ToolExecutionLifetime } from "../types.js";
 import type { BackgroundTaskTracker } from "./background-tasks.js";
 import {
   createErrorResult,
@@ -618,6 +617,30 @@ async function executeToolCallImpl(
     telemetry?.setOutputTruncated(serialization.truncated);
     telemetry?.finishCompleted();
     return result;
+  } catch (error) {
+    const result = createErrorResult(
+      canonicalToolCall,
+      createCoreError(
+        CoreErrorType.ToolCancelled,
+        error instanceof Error ? error.message : "Tool instance is unavailable",
+      ),
+    );
+    await emitToolCallError(
+      deps,
+      canonicalToolCall.id,
+      traceContext,
+      turnId,
+      result.error,
+      undefined,
+      pluginId,
+    );
+    return result;
+  }
+  // 宿主资源在准入前固定归属：拿到 lifetime 就把本轮调用绑到该资源的 abort signal 上，
+  // 所有返回路径都在 finally 里 release（撤销信号进入现有取消链）。
+  let lifetime: ToolExecutionLifetime | undefined;
+  try {
+    lifetime = entry.retainExecution?.(canonicalToolCall.id);
   } catch (error) {
     const result = createErrorResult(
       canonicalToolCall,
@@ -1288,4 +1311,22 @@ function withHookAdditionalContexts(
 ): ToolExecutionResult {
   if (hookAdditionalContexts.length === 0) return result;
   return { ...result, hookAdditionalContexts: [...hookAdditionalContexts] };
+}
+
+/**
+ * PreToolUse deny 与权限拒绝都在 handler 之前返回，旧路径只在 handler 的成功/异常分支追加
+ * Hook context，模型因此看不到 Hook 返回的 additionalContext。这里统一在错误结果上补齐。
+ */
+function appendPreToolAdditionalContextsToErrorResult(
+  result: ToolExecutionResult,
+  additionalContexts: string[],
+): ToolExecutionResult {
+  if (result.success || !result.error || additionalContexts.length === 0) return result;
+
+  const baseModelContent =
+    typeof result.modelContent === "string" ? result.modelContent : result.error.message;
+  return {
+    ...result,
+    modelContent: [baseModelContent, formatHookAdditionalContexts(additionalContexts)].join("\n\n"),
+  };
 }

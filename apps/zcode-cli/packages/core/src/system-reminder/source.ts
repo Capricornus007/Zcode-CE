@@ -23,6 +23,7 @@ export const SYSTEM_REMINDER_PERSISTED_SOURCES = [
   // ToolSearch 的目录变化公告：metadata 里保存 added/removed/readded 增量，
   // 冷恢复时按增量重建文案（见 tool/search/exposure.ts）。
   "tool_search_announcement",
+  "agent_listing_delta",
   "todo_reminder",
   "task_status",
   "tool_result_warning",
@@ -58,6 +59,19 @@ export const SYSTEM_REMINDER_PER_REQUEST_SOURCES = [
   "runtime_mode",
   "plan_mode_exit",
   "output_style",
+  // 每请求重建的动态上下文公告：模型身份、日期、环境快照、激活 style、git 会话上下文。
+  // 语义与同名 ContextSource 一致，公告按「内容变了才追加」参与 mid-conversation 投影。
+  "model",
+  "date",
+  "environment",
+  "output_style_instructions",
+  "session_context",
+  // Hook 上下文附件：PostToolUse/SubagentStop 的 additionalContext 落到本条 tool result。
+  "tool_hook_context",
+  // 静音回合提醒：本轮不产出模型可见文本时注入，避免空回复被读成失败。
+  "silent_turn_reminder",
+  // Read 截断提示：只内联在 tool result 内容里，不作为 synthetic user notice 持久化。
+  "read_truncation_notice",
   "date_change",
   "referenced_session_context",
   "model_anomaly",
@@ -211,6 +225,34 @@ const SYSTEM_REMINDER_DESCRIPTORS: Record<SystemReminderSource, DescriptorShape>
     "sr.shell_environment_change",
   ),
   diagnostics: descriptor("mid_turn_event", "mid_turn_event", true, "sr.diagnostics"),
+  model: descriptor("current_turn", "per_current_turn", true, "sr.model"),
+  date: descriptor("current_turn", "per_current_turn", true, "sr.date"),
+  environment: descriptor("current_turn", "per_current_turn", true, "sr.environment"),
+  output_style_instructions: descriptor(
+    "current_turn",
+    "per_current_turn",
+    true,
+    "sr.output_style_instructions",
+  ),
+  session_context: descriptor("current_turn", "per_current_turn", true, "sr.session_context"),
+  tool_hook_context: descriptor(
+    "tool_result",
+    "tool_result",
+    true,
+    "sr.tool_hook_context",
+  ),
+  silent_turn_reminder: descriptor(
+    "current_turn",
+    "per_current_turn",
+    true,
+    "sr.silent_turn_reminder",
+  ),
+  read_truncation_notice: descriptor(
+    "tool_result",
+    "tool_result",
+    true,
+    "sr.read_truncation_notice",
+  ),
   // 第四批 4a-0（2026-09-12）：原 plugin_ui_state 源已删除，插件给模型的信息改走 ui/update-model-context。
 };
 

@@ -96,6 +96,7 @@ import {
   type McpConnectionPool,
 } from "./pool.js";
 import { terminateMcpStdioProcessTree } from "./process-tree.js";
+import { McpResourceSubscriptionRegistry } from "./resource-subscriptions.js";
 // Modified by ZCode: 有界缓冲与脱敏自上游 v4.0.0 (a4b44451, Apache-2.0) 抽出到 ./stdio-stderr.js，
 // 行为对齐（截断丢弃首行残片、无换行的超长行整段不输出），便于单测直接覆盖。
 import { createBoundedTextBuffer, sanitizeMcpStdioStderr } from "./stdio-stderr.js";

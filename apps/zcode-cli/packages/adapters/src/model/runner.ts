@@ -44,6 +44,7 @@ import {
   type ResolvedAiSdkModel,
 } from "./runner-runtime.js";
 import { resolveModelRequestCapabilities } from "./tool-search.js";
+import { refreshOffPeakRequestAuth } from "./off-peak-request-auth.js";
 import { createModel, type ModelExecutionRequest } from "./model.js";
 import { resolveToolSearchCapability } from "./tool-search.js";
 

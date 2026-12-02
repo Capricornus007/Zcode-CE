@@ -4,6 +4,10 @@
 
 import { TOOL_SEARCH_BETA, type ToolSearchCapability } from "@zcode/contracts";
 
+// contracts 未匯出 ANTHROPIC_MESSAGES_API_TYPE 常數（合併漏的）；此處與本檔
+// resolveToolSearchCapability 的 "anthropic-messages" 字面比對必須一致。
+const ANTHROPIC_MESSAGES_API_TYPE = "anthropic-messages";
+
 /**
  * 按 api 类型与访问方式推导 provider 侧的延迟加载能力。
  *
@@ -49,7 +53,10 @@ export function toolSearchHeaders(headers: Record<string, string> | undefined, e
 export function resolveModelRequestCapabilities(
   apiType: string,
   access: { type: string; mode?: string },
-): NonNullable<Model["requestCapabilities"]> {
+): {
+    readonly toolSearch: ToolSearchCapability;
+    readonly foldRemindersIntoToolResults: boolean;
+  } {
   return {
     toolSearch: resolveToolSearchCapability(apiType, access),
     // 只在 Anthropic Messages 协议把提醒并入 tool result；OpenAI 兼容协议保持独立的 user 消息。

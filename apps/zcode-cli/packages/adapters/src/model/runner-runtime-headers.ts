@@ -3,9 +3,11 @@ import { ModelErrorCode, ModelProtocolError } from "@zcode/contracts";
 import type { AiSdkModelTextRequest, ResolvedAiSdkModel } from "./runner-runtime.js";
 
 export class RuntimeHeadersRefreshError extends Error {
-  constructor(cause: unknown) {
+  readonly retryable: boolean;
+  constructor(cause: unknown, retryable = true) {
     super(cause instanceof Error ? cause.message : String(cause), { cause });
     this.name = "RuntimeHeadersRefreshError";
+    this.retryable = retryable;
   }
 }
 

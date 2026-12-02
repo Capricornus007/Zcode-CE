@@ -19,12 +19,6 @@ export function shouldUseMidConversationSystem(
   );
 }
 
-export function shouldFoldRemindersIntoToolResults(
-  model: Pick<Model, "requestCapabilities">,
-): boolean {
-  return model.requestCapabilities?.foldRemindersIntoToolResults === true;
-}
-
 type RequestRuntime = {
   readonly config: Pick<AgentRuntimeConfig, "midConversationSystem" | "toolSearch">;
 };
@@ -87,6 +81,5 @@ export function buildRuntimeProviderRequestMessages(
   return buildProviderRequestMessages({
     ...input,
     useMidConversationSystem: shouldUseMidConversationSystem(runtime.config, input.model),
-    foldRemindersIntoToolResults: shouldFoldRemindersIntoToolResults(input.model),
   });
 }

@@ -34,6 +34,7 @@ import {
 } from "./errors.js";
 import { emitToolCallError, emitToolCallResult, emitToolCallStarted } from "./events.js";
 import {
+  formatHookAdditionalContexts,
   formatToolHookAdditionalContexts,
   runPostToolUseFailureHooks,
   runPostToolUseHooks,

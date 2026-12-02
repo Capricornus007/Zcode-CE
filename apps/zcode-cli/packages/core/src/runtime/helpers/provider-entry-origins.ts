@@ -55,6 +55,11 @@ export class ProviderEntryOrigins {
       entries.findLast((item) => !isRuntimeAttachmentEntry(item))
     );
   }
+
+  /** 该投影条目（合并到它的原始条目里）是否承载真实用户输入。 */
+  hasRealUser(entry: RuntimeMessageEntry): boolean {
+    return this.get(entry).some(isCanonicalRealUser);
+  }
 }
 
 function isCanonicalRealUser(entry: RuntimeMessageEntry): boolean {

@@ -204,7 +204,9 @@ export function createDefaultSubagentPort(
       validateSubagentMcpRequirements(request, childToolAllowlist, childMcpAccess);
       const childMode = resolveSubagentPermissionMode(
         this.getPlanEnabled() ? "plan" : this.config.mode,
-        request.permissionMode,
+        request.permissionMode === undefined
+          ? undefined
+          : DECLARABLE_CHILD_PERMISSION_MODES[request.permissionMode],
       );
       // 旧 plan 枚举不包含基础权限；拆分后继承父会话的基础模式。新建与恢复子会话共用这一份状态。
       const childExecutionState = resolveExecutionState({
@@ -598,6 +600,16 @@ export function resolveSubagentPermissionMode(
   if (parentMode === "auto") return "auto";
   return permissionMode ?? parentMode;
 }
+
+/**
+ * CE profile 词汇表收窄成 ZCode 协作模式：只有 plan / auto 两个声明能透传，其余一律作废
+ * （项目级 frontmatter 的模式因此失效，插件也无法用 bypassPermissions / acceptEdits
+ * 把子会话提到 yolo）。无声明时未定义，由 resolveSubagentPermissionMode 回退继承父会话。
+ */
+const DECLARABLE_CHILD_PERMISSION_MODES: Record<string, "plan" | "auto"> = {
+  plan: "plan",
+  auto: "auto",
+};
 
 function resolveSubagentToolAllowlist(
   this: AgentRuntimeInternal,

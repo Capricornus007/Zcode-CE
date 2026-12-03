@@ -55,16 +55,16 @@ jobs:
         # macos / windows 已移除（2026-10-27 用戶裁定）：無對應設備，不發佈該平臺。
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # 不传 version：读取根 package.json 的 "packageManager": "pnpm@10.33.2"。
       - name: Setup pnpm
-        uses: pnpm/action-setup@v5
+        uses: pnpm/action-setup@9bbca1e9dc2902adb87e8780fe5c98796985a62d # v6.1.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24.14.0
+          node-version: 26.14.0
           cache: pnpm
 
       # 报告**实际测到的是哪个 platform/arch**：文档矩阵的列名是「macOS-x64 / arm64」

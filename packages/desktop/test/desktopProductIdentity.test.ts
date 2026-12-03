@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import {
@@ -12,14 +12,16 @@ import {
 } from "../scripts/desktop-product-identity.mjs";
 
 describe("desktop product identity", () => {
-  it("根锁文件的发布版本与构建版本一致", () => {
+  it("根锁文件用 pnpm-lock.yaml，不能混入 npm 锁", () => {
     // 合并上游发布提交只对齐当前版本，不恢复上游旧版本，也不重算依赖锁。
-    const readRootJson = (name: string) =>
-      JSON.parse(readFileSync(resolve(import.meta.dirname, "../../..", name), "utf8"));
-    const version = readRootJson("package.json").version;
-    const lock = readRootJson("package-lock.json");
-    expect(lock.version).toBe(version);
-    expect(lock.packages[""].version).toBe(version);
+    // 本仓库是 pnpm 项目：pnpm 锁文件不含根项目版本（版本只在 package.json），
+    // 上游 npm 的 package-lock.json 混进来只会拖慢/误导安装，必须挡掉。
+    const root = resolve(import.meta.dirname, "../../..");
+    expect(existsSync(resolve(root, "package-lock.json"))).toBe(false);
+    expect(existsSync(resolve(root, "npm-shrinkwrap.json"))).toBe(false);
+    const lock = readFileSync(resolve(root, "pnpm-lock.yaml"), "utf8");
+    expect(lock).toMatch(/^lockfileVersion:/mu);
+    expect(JSON.parse(readFileSync(resolve(root, "package.json"), "utf8")).version).toBeTruthy();
   });
 
   it("ZCODE_ENV=test 使用可与生产版并排安装的 Preview 身份", () => {
